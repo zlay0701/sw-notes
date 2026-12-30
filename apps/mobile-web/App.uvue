@@ -1,0 +1,14 @@
+<!-- 本文件负责应用级全局样式；M0 阶段无全局生命周期逻辑。 -->
+<style>
+/* 全局默认背景与文字颜色，同时兼容 Web 蒸汽模式的 CSS 变量 */
+:root {
+  --uni-page-bg: #f7f7f7;
+  --uni-text: #1f2329;
+}
+
+page {
+  background-color: #f7f7f7;
+  color: #1f2329;
+  font-size: 16px;
+}
+</style>

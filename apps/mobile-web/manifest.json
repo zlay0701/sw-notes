@@ -1,0 +1,25 @@
+{
+  "name": "sw-notes",
+  "appid": "__UNI__SW000001",
+  "description": "sw-notes 极简 Markdown 笔记（M0 骨架验证）",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "uni-app-x": {},
+  "vueVersion": "3",
+  "mp-weixin": {
+    "appid": "",
+    "setting": {
+      "urlCheck": false
+    }
+  },
+  "app-plus": {
+    "distribute": {
+      "android": {
+        "packageName": "com.swnotes.app"
+      }
+    }
+  },
+  "web": {
+    "title": "sw-notes"
+  }
+}

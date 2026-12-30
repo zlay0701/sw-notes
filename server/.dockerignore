@@ -1,0 +1,6 @@
+# 构建上下文只保留 pom.xml 与 src，避免本地构建产物和敏感文件进入镜像
+target/
+.git/
+.env
+.env.*
+*.log

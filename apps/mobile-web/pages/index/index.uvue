@@ -1,0 +1,163 @@
+<!--
+  本文件负责 M0 默认页：展示集中配置、后端 health 检查与 Markdown 三端渲染样例。
+  M1 将按规格书第 4 节拆分为 login / notes / editor / settings 四个页面。
+-->
+<template>
+  <view class="page">
+    <view class="card">
+      <text class="card__title">{{ appName }} · {{ version }}</text>
+      <text class="card__desc">M0 骨架验证：后端健康检查 + Markdown 三端渲染样例</text>
+      <text class="card__api">接口地址：{{ apiBaseUrl }}</text>
+      <view class="card__row">
+        <button class="card__button" @click="onCheckHealth">检查后端 health</button>
+      </view>
+      <text :class="healthClass">{{ healthText }}</text>
+    </view>
+
+    <view class="card">
+      <text class="card__title">Markdown 渲染样例</text>
+      <MarkdownView :blocks="blocks" />
+    </view>
+  </view>
+</template>
+
+<script setup>
+import MarkdownView from '../../components/MarkdownView.uvue'
+import { APP_CONFIG, getCurrentApiBaseUrl } from '../../services/config.uts'
+import { checkHealth, HealthResult } from '../../services/api.uts'
+import { replaceAttachmentUrls, parseMarkdown, MdBlock, SignedUrlEntry } from '../../services/markdown.uts'
+
+const appName = APP_CONFIG.appName
+const version = APP_CONFIG.version
+const apiBaseUrl = getCurrentApiBaseUrl()
+const healthText = ref('尚未检查')
+const healthOk = ref(false)
+const isChecking = ref(false)
+const blocks = ref([] as MdBlock[])
+
+// 样例覆盖规格书 M0 第 7 条要求的全部元素与附件占位标记
+const SAMPLE_MARKDOWN = [
+  '# 一级标题',
+  '',
+  '这是一段包含 **粗体**、*斜体*、`行内代码` 与 [示例链接](https://example.com) 的段落。',
+  '',
+  '## 二级标题',
+  '- 无序列表第一项',
+  '- 无序列表第二项',
+  '',
+  '1. 有序列表第一项',
+  '2. 有序列表第二项',
+  '',
+  '> 这是一段引用文字。',
+  '',
+  '```ts',
+  'function hello(name: string): string {',
+  '  return "Hello, " + name',
+  '}',
+  '```',
+  '',
+  '| 列一 | 列二 |',
+  '| --- | --- |',
+  '| 值 A | 值 B |',
+  '',
+  '![M0 示例图](attachment://00000000-0000-0000-0000-000000000001)'
+].join('\n')
+
+/**
+ * 加载 Markdown 样例：先把 attachment:// 占位换成 URL，再解析为结构化块。
+ * M0 用本地静态图模拟后端签名 URL；M1 改为调 /api/attachments/resolve 批量换取并缓存。
+ */
+function loadSample(): void {
+  const signedUrls: SignedUrlEntry[] = [
+    { id: '00000000-0000-0000-0000-000000000001', url: '/static/m0-sample.png' }
+  ]
+  const resolved = replaceAttachmentUrls(SAMPLE_MARKDOWN, signedUrls)
+  blocks.value = parseMarkdown(resolved)
+}
+
+/**
+ * 调用后端健康检查并在页面上展示结果。
+ */
+function onCheckHealth(): void {
+  if (isChecking.value) {
+    return
+  }
+  isChecking.value = true
+  healthText.value = '检查中...'
+  checkHealth().then((result: HealthResult) => {
+    isChecking.value = false
+    healthOk.value = result.status === 'ok'
+    healthText.value = '后端正常：status=' + result.status + '，version=' + result.version
+  }).catch((err: Error) => {
+    isChecking.value = false
+    healthOk.value = false
+    healthText.value = '后端不可用：' + err.message
+  })
+}
+
+/** 根据 health 结果切换提示文案颜色。 */
+const healthClass = computed(() =>
+  healthOk.value ? 'card__health card__health--ok' : 'card__health card__health--fail'
+)
+
+onMounted(() => {
+  loadSample()
+})
+</script>
+
+<style>
+.page {
+  padding: 12px;
+}
+
+.card {
+  background-color: #ffffff;
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.card__title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 6px;
+}
+
+.card__desc {
+  font-size: 13px;
+  color: #6b7280;
+  line-height: 1.6;
+}
+
+.card__api {
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 4px;
+}
+
+.card__row {
+  margin-top: 10px;
+  margin-bottom: 8px;
+}
+
+.card__button {
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 14px;
+  border-radius: 6px;
+}
+
+.card__health {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.card__health--ok {
+  color: #15803d;
+}
+
+.card__health--fail {
+  color: #b91c1c;
+}
+</style>

@@ -1,0 +1,38 @@
+// 本文件负责 M0 阶段的后端连通性检查接口。
+// 安全约束：只请求 services/config.uts 中配置的后端地址；不在日志中打印任何凭据或响应正文。
+import { getCurrentApiBaseUrl } from './config.uts'
+
+export interface HealthResult {
+  status: string
+  version: string
+}
+
+/**
+ * 调用 GET /api/health 检查后端是否可用。
+ *
+ * @returns 后端健康状态与版本号；网络异常或状态码异常时抛出可读错误
+ */
+export function checkHealth(): Promise<HealthResult> {
+  return new Promise((resolve, reject) => {
+    uni.request({
+      url: getCurrentApiBaseUrl() + '/api/health',
+      method: 'GET',
+      success: (res) => {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          reject(new Error('后端返回状态码 ' + res.statusCode))
+          return
+        }
+        // 统一走 JSON 序列化再解析，避免不同平台 res.data 类型差异（UTSJSONObject / Object）
+        try {
+          const data = JSON.parse(JSON.stringify(res.data)) as HealthResult
+          resolve(data)
+        } catch (e) {
+          reject(new Error('后端响应格式不正确'))
+        }
+      },
+      fail: () => {
+        reject(new Error('无法连接后端，请检查服务器地址与网络'))
+      }
+    })
+  })
+}

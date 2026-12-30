@@ -1,0 +1,50 @@
+# sw-notes 仓库级 Git 忽略规则
+# 原则：密钥与本地环境配置、工作记忆、依赖与构建产物、IDE 和系统临时文件一律不进 Git。
+# 注意：.env.example 是环境变量模板，必须保留进 Git。
+
+# ---- 环境变量与凭据（禁止进 Git）----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+
+# ---- 工作记忆与本地数据（本地存储模式的图片、本地数据库等）----
+.workbuddy/
+data/
+uploads/
+*.db
+*.sqlite
+
+# ---- 依赖与构建产物 ----
+node_modules/
+dist/
+unpackage/
+target/
+# Tauri 2 平台生成目录（壳本身只保留 src-tauri 源码与配置）
+apps/desktop/src-tauri/gen/
+
+# ---- 日志与临时文件 ----
+*.log
+*.tmp
+*.swp
+*~
+
+# ---- IDE 与编辑器 ----
+.idea/
+*.iml
+.vscode/
+.hbuilderx/
+.project
+.classpath
+.settings/
+
+# ---- 操作系统 ----
+.DS_Store
+Thumbs.db
+desktop.ini
