@@ -1,4 +1,4 @@
-package com.swnotes;
+package com.zlay.sw.notes;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

@@ -1,0 +1,324 @@
+<!--
+  本文件负责列表页顶部的分类下拉框（位于搜索框上方）。
+  下拉选项依次为：全部笔记、置顶笔记、收藏笔记、未分类、回收站、全部自定义文件夹。
+  系统项不可删改；自定义文件夹支持在面板内新建、重命名与删除。
+-->
+<template>
+  <view class="cat">
+    <view class="cat__trigger" @click="toggle">
+      <text class="cat__label">{{ currentLabel }}（{{ currentCount }}）</text>
+      <text class="cat__arrow">{{ open ? '▲' : '▼' }}</text>
+    </view>
+
+    <view v-if="open" class="cat__panel">
+      <view v-for="(item, idx) in systemItems" :key="idx" class="cat__row" @click="onSelect(item.scope, null)">
+        <text :class="isActive(item.scope, null) ? 'cat__item cat__item--active' : 'cat__item'">
+          {{ item.label }}（{{ countFor(item.scope, null) }}）
+        </text>
+      </view>
+
+      <view class="cat__divider"></view>
+
+      <view v-for="(folder, fi) in folders" :key="folder.id" class="cat__folder-row">
+        <view class="cat__folder-main" @click="onSelect('folder', folder.id)">
+          <text :class="isActive('folder', folder.id) ? 'cat__item cat__item--active' : 'cat__item'">
+            {{ folder.name }}（{{ folder.noteCount }}）
+          </text>
+        </view>
+        <view class="cat__folder-actions">
+          <text class="cat__action" @click="startRename(folder)">重命名</text>
+          <text class="cat__action cat__action--danger" @click="confirmDelete(folder)">删除</text>
+        </view>
+      </view>
+
+      <view v-if="renamingId !== null" class="cat__edit-row">
+        <input class="cat__input" v-model="renameText" placeholder="输入新名称" />
+        <button class="cat__small-btn" @click="submitRename">保存</button>
+        <button class="cat__small-btn cat__small-btn--plain" @click="cancelRename">取消</button>
+      </view>
+
+      <view class="cat__create-row">
+        <input class="cat__input" v-model="newName" placeholder="新建文件夹名称" />
+        <button class="cat__small-btn" @click="submitCreate">新建</button>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup>
+import { ref, computed } from 'vue'
+import { FolderItem } from '../services/folders.uts'
+import { createFolder, renameFolder, deleteFolder } from '../services/folders.uts'
+import { RequestFailure } from '../services/http.uts'
+
+const props = defineProps({
+  scope: { type: String, default: 'all' },
+  folderId: { type: Number, default: null },
+  folders: { type: Array, default: () => [] },
+  // 系统项笔记数，键为 scope；自定义文件夹数量直接取 FolderItem.noteCount
+  counts: { type: Object, default: () => ({}) }
+})
+
+const emit = defineEmits(['select', 'folders-changed', 'error'])
+
+const systemItems = [
+  { scope: 'all', label: '全部笔记' },
+  { scope: 'pinned', label: '置顶笔记' },
+  { scope: 'favorite', label: '收藏笔记' },
+  { scope: 'uncategorized', label: '未分类' },
+  { scope: 'trash', label: '回收站' }
+]
+
+const open = ref(false)
+const newName = ref('')
+const renamingId = ref<number | null>(null)
+const renameText = ref('')
+
+const folderList = computed(() => props.folders as FolderItem[])
+const countMap = computed(() => props.counts as any)
+
+/** 当前下拉框显示的名称。 */
+const currentLabel = computed(() => {
+  if (props.scope === 'folder' && props.folderId !== null) {
+    const found = folderList.value.find((f: FolderItem) => f.id === props.folderId)
+    return found ? found.name : '自定义文件夹'
+  }
+  const matched = systemItems.find((item) => item.scope === props.scope)
+  return matched ? matched.label : '全部笔记'
+})
+
+/** 当前下拉框显示的笔记数。 */
+const currentCount = computed(() => countFor(props.scope, props.folderId))
+
+/**
+ * 取得某个视图的笔记数。
+ *
+ * @param scope 视图标识
+ * @param folderId 自定义文件夹 ID
+ * @returns 笔记数量
+ */
+function countFor(scope: string, folderId: number | null): number {
+  if (scope === 'folder' && folderId !== null) {
+    const found = folderList.value.find((f: FolderItem) => f.id === folderId)
+    return found ? found.noteCount : 0
+  }
+  const value = countMap.value[scope]
+  return typeof value === 'number' ? value : 0
+}
+
+/**
+ * 判断某项是否为当前选中分类。
+ *
+ * @param scope 视图标识
+ * @param folderId 自定义文件夹 ID
+ */
+function isActive(scope: string, folderId: number | null): boolean {
+  return props.scope === scope && props.folderId === folderId
+}
+
+/** 展开或收起下拉面板。 */
+function toggle(): void {
+  open.value = !open.value
+}
+
+/**
+ * 选择分类并通知父页面重新加载列表。
+ *
+ * @param scope 视图标识
+ * @param folderId 自定义文件夹 ID
+ */
+function onSelect(scope: string, folderId: number | null): void {
+  open.value = false
+  emit('select', scope, folderId)
+}
+
+/** 报告接口失败信息。 */
+function reportError(err: any): void {
+  emit('error', (err as RequestFailure).message || '操作失败')
+}
+
+/** 在面板内新建文件夹。 */
+function submitCreate(): void {
+  const name = newName.value.trim()
+  if (name.length < 1 || name.length > 64) {
+    emit('error', '文件夹名称须为 1-64 个字符')
+    return
+  }
+  createFolder(name).then(() => {
+    newName.value = ''
+    emit('folders-changed')
+  }, reportError)
+}
+
+/**
+ * 进入重命名状态。
+ *
+ * @param folder 待重命名的文件夹
+ */
+function startRename(folder: FolderItem): void {
+  renamingId.value = folder.id
+  renameText.value = folder.name
+}
+
+/** 提交重命名。 */
+function submitRename(): void {
+  if (renamingId.value === null) {
+    return
+  }
+  const name = renameText.value.trim()
+  if (name.length < 1 || name.length > 64) {
+    emit('error', '文件夹名称须为 1-64 个字符')
+    return
+  }
+  const targetId = renamingId.value
+  renameFolder(targetId, name).then(() => {
+    renamingId.value = null
+    emit('folders-changed')
+  }, reportError)
+}
+
+/** 取消重命名。 */
+function cancelRename(): void {
+  renamingId.value = null
+  renameText.value = ''
+}
+
+/**
+ * 二次确认后删除文件夹；其中笔记会移到未分类（后端事务保证）。
+ *
+ * @param folder 待删除的文件夹
+ */
+function confirmDelete(folder: FolderItem): void {
+  uni.showModal({
+    title: '删除文件夹',
+    content: '删除「' + folder.name + '」后，其中笔记会移到未分类，不会被删除。确认删除？',
+    success: (res) => {
+      if (res.confirm) {
+        deleteFolder(folder.id).then(() => {
+          emit('folders-changed')
+        }, reportError)
+      }
+    }
+  })
+}
+</script>
+
+<style>
+.cat {
+  position: relative;
+}
+
+.cat__trigger {
+  background-color: #ffffff;
+  border-width: 1px;
+  border-color: #e5e7eb;
+  border-style: solid;
+  border-radius: 8px;
+  padding: 10px 12px;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.cat__label {
+  font-size: 15px;
+  font-weight: 500;
+  color: #111827;
+}
+
+.cat__arrow {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.cat__panel {
+  background-color: #ffffff;
+  border-width: 1px;
+  border-color: #e5e7eb;
+  border-style: solid;
+  border-radius: 8px;
+  margin-top: 4px;
+  padding: 6px 0;
+}
+
+.cat__row {
+  padding: 8px 12px;
+}
+
+.cat__divider {
+  height: 1px;
+  background-color: #e5e7eb;
+  margin: 6px 0;
+}
+
+.cat__folder-row {
+  flex-direction: row;
+  align-items: center;
+  padding: 4px 8px 4px 12px;
+}
+
+.cat__folder-main {
+  flex: 1;
+  padding: 4px 0;
+}
+
+.cat__folder-actions {
+  flex-direction: row;
+}
+
+.cat__action {
+  font-size: 12px;
+  color: #2563eb;
+  padding: 4px 6px;
+}
+
+.cat__action--danger {
+  color: #b91c1c;
+}
+
+.cat__item {
+  font-size: 14px;
+  color: #374151;
+}
+
+.cat__item--active {
+  color: #2563eb;
+  font-weight: 700;
+}
+
+.cat__edit-row,
+.cat__create-row {
+  flex-direction: row;
+  align-items: center;
+  padding: 6px 10px;
+  border-top-width: 1px;
+  border-top-color: #e5e7eb;
+  border-top-style: solid;
+}
+
+.cat__input {
+  flex: 1;
+  height: 34px;
+  background-color: #f9fafb;
+  border-width: 1px;
+  border-color: #e5e7eb;
+  border-style: solid;
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.cat__small-btn {
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  margin-left: 6px;
+  padding: 4px 10px;
+  border-radius: 4px;
+}
+
+.cat__small-btn--plain {
+  background-color: #f3f4f6;
+  color: #374151;
+}
+</style>

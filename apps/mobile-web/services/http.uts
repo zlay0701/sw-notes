@@ -1,0 +1,217 @@
+// 本文件负责统一 HTTP 请求：注入 JWT、access token 过期自动 refresh、错误体归一化。
+// 安全约束：token 只放在 Authorization 请求头，不拼 URL、不打印日志；
+// refresh 失败立即清除本地登录态并跳转登录页，避免带着失效凭证反复请求。
+import { getCurrentApiBaseUrl } from './config.uts'
+import { getAccessToken, getRefreshToken, saveTokenPair, clearTokens } from '../stores/auth.uts'
+
+export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
+
+/** 归一化后的请求失败信息；409 冲突时 latestNote 携带服务端最新笔记。 */
+export interface RequestFailure {
+  statusCode: number
+  code: string
+  message: string
+  latestNote: any
+}
+
+interface RequestOptions {
+  method: HttpMethod
+  path: string
+  body?: any
+  formData?: any
+}
+
+/** 单飞刷新任务，避免多个并发 401 同时用同一 refresh token 导致轮换冲突。 */
+let refreshTask: Promise<string> | null = null
+
+/** 把后端响应数据统一转成普通对象，兼容各平台 res.data 类型差异。 */
+function parseBody(data: any): any {
+  try {
+    return JSON.parse(JSON.stringify(data))
+  } catch (e) {
+    return {}
+  }
+}
+
+/** 构造统一的失败信息。 */
+function makeFailure(statusCode: number, data: any): RequestFailure {
+  const parsed = parseBody(data)
+  return {
+    statusCode: statusCode,
+    code: typeof parsed.code === 'string' ? parsed.code : 'HTTP_ERROR',
+    message: typeof parsed.message === 'string' ? parsed.message : '请求失败',
+    latestNote: parsed.latestNote !== undefined ? parsed.latestNote : null
+  }
+}
+
+/** 携带指定 access token 发起一次原始请求，不做自动续期。 */
+function rawRequest(options: RequestOptions, token: string): Promise<any> {
+  return new Promise((resolve, reject) => {
+    // uni-app x 请求头边界类型要求 UTSJSONObject
+    const header = new UTSJSONObject()
+    if (token.length > 0) {
+      header['Authorization'] = 'Bearer ' + token
+    }
+    if (options.formData === undefined) {
+      header['Content-Type'] = 'application/json'
+    }
+    uni.request({
+      url: getCurrentApiBaseUrl() + options.path,
+      method: options.method,
+      data: options.formData !== undefined ? options.formData : options.body,
+      header: header,
+      success: (res) => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve(parseBody(res.data))
+        } else {
+          reject(makeFailure(res.statusCode, res.data))
+        }
+      },
+      fail: () => {
+        reject({
+          statusCode: 0,
+          code: 'NETWORK_ERROR',
+          message: '网络不可用，请检查服务器地址与连接',
+          latestNote: null
+        } as RequestFailure)
+      }
+    })
+  })
+}
+
+/** 用 refresh token 换取新 access token，并持久化轮换后的令牌对。 */
+function refreshAccessToken(): Promise<string> {
+  if (refreshTask !== null) {
+    return refreshTask
+  }
+  const refreshToken = getRefreshToken()
+  if (refreshToken.length === 0) {
+    clearTokens()
+    return Promise.reject(makeFailure(401, { code: 'UNAUTHORIZED', message: '登录已过期，请重新登录' }))
+  }
+  refreshTask = rawRequest({
+    method: 'POST',
+    path: '/api/auth/refresh',
+    body: { refreshToken: refreshToken }
+  }, '').then((data: any) => {
+    refreshTask = null
+    saveTokenPair(data.accessToken, data.refreshToken)
+    return data.accessToken as string
+  }, (err: any) => {
+    refreshTask = null
+    clearTokens()
+    throw err
+  })
+  return refreshTask
+}
+
+/** 跳转到登录页并清空页面栈。 */
+function goToLogin(): void {
+  clearTokens()
+  uni.reLaunch({ url: '/pages/login/index' })
+}
+
+/**
+ * 发起业务请求；401 时自动续期一次，续期失败跳登录页。
+ *
+ * @param method HTTP 方法
+ * @param path 以 /api 开头的接口路径
+ * @param body JSON 请求体（可选）
+ * @param formData multipart 表单（可选，与 body 互斥）
+ * @returns 解析后的响应体
+ */
+export function request(method: HttpMethod, path: string, body?: any, formData?: any): Promise<any> {
+  return rawRequest({ method: method, path: path, body: body, formData: formData }, getAccessToken())
+    .catch((err: RequestFailure) => {
+      // 登录/刷新接口自身返回 401 时不再续期，直接抛给调用方提示
+      if (err.statusCode !== 401 || path.startsWith('/api/auth/')) {
+        if (err.statusCode === 401) {
+          goToLogin()
+        }
+        throw err
+      }
+      return refreshAccessToken().then((newToken: string) => {
+        return rawRequest({ method: method, path: path, body: body, formData: formData }, newToken)
+      }, (refreshErr: any) => {
+        goToLogin()
+        throw refreshErr
+      }).catch((retryErr: RequestFailure) => {
+        if (retryErr.statusCode === 401) {
+          goToLogin()
+        }
+        throw retryErr
+      })
+    })
+}
+
+/** GET 请求快捷方法。 */
+export function getRequest(path: string): Promise<any> {
+  return request('GET', path)
+}
+
+/** POST 请求快捷方法。 */
+export function postRequest(path: string, body?: any): Promise<any> {
+  return request('POST', path, body)
+}
+
+/** PUT 请求快捷方法。 */
+export function putRequest(path: string, body?: any): Promise<any> {
+  return request('PUT', path, body)
+}
+
+/** PATCH 请求快捷方法。 */
+export function patchRequest(path: string, body?: any): Promise<any> {
+  return request('PATCH', path, body)
+}
+
+/** DELETE 请求快捷方法。 */
+export function deleteRequest(path: string): Promise<any> {
+  return request('DELETE', path)
+}
+
+/**
+ * multipart 上传图片，附带 JWT 与可选的 width/height 查询参数。
+ *
+ * @param filePath 本地图片路径
+ * @param noteId 可选：所属笔记 ID
+ * @param width 可选：客户端压缩后的宽度
+ * @param height 可选：客户端压缩后的高度
+ * @returns 上传响应 {id, width, height, sizeBytes}
+ */
+export function uploadImage(filePath: string, noteId: string, width: number, height: number): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const header = new UTSJSONObject()
+    const token = getAccessToken()
+    if (token.length > 0) {
+      header['Authorization'] = 'Bearer ' + token
+    }
+    let url = getCurrentApiBaseUrl() + '/api/attachments'
+    if (noteId.length > 0) {
+      url += '?noteId=' + noteId
+    }
+    if (width > 0 && height > 0) {
+      url += (noteId.length > 0 ? '&' : '?') + 'width=' + width + '&height=' + height
+    }
+    uni.uploadFile({
+      url: url,
+      filePath: filePath,
+      name: 'file',
+      header: header,
+      success: (res) => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          resolve(parseBody(res.data))
+        } else {
+          reject(makeFailure(res.statusCode, res.data))
+        }
+      },
+      fail: () => {
+        reject({
+          statusCode: 0,
+          code: 'NETWORK_ERROR',
+          message: '图片上传失败，请检查网络',
+          latestNote: null
+        } as RequestFailure)
+      }
+    })
+  })
+}

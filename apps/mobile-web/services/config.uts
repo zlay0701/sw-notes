@@ -2,11 +2,11 @@
 // 安全约束：不保存任何密钥；小程序正式版必须使用已备案 HTTPS 合法域名。
 
 export interface AppConfig {
-  /** 应用显示名，稳定性格：正式名称未定时用 sw-notes 占位 */
+  /** 应用显示名，暂定 sw-notes */
   appName: string
-  /** Android 包名占位，正式定名后同步改 manifest.json */
+  /** Android 包名，已定为 com.zlay.sw.notes.app；改名时同步改 manifest.json */
   packageName: string
-  /** 桌面壳 identifier 占位，正式定名后同步改 apps/desktop/src-tauri/tauri.conf.json */
+  /** 桌面壳 identifier，已定为 com.zlay.sw.notes.desktop；改名时同步改 tauri.conf.json */
   desktopIdentifier: string
   /** 官方正式域名占位，待用户提供并备案后替换 */
   officialDomain: string
@@ -14,26 +14,59 @@ export interface AppConfig {
   apiBaseUrlDev: string
   /** 生产接口地址：小程序正式版须为已备案 HTTPS 域名 */
   apiBaseUrlProd: string
-  /** 当前版本号，用于 M0 验证展示 */
+  /** 当前版本号 */
   version: string
+  /** 宽窄屏断点（px），按规格书第 4 节建议值 */
+  wideBreakpoint: number
 }
+
+const SERVER_URL_STORAGE_KEY = 'sw_server_base_url'
 
 export const APP_CONFIG: AppConfig = {
   appName: 'sw-notes',
-  packageName: 'com.swnotes.app',
-  desktopIdentifier: 'com.swnotes.desktop',
+  packageName: 'com.zlay.sw.notes.app',
+  desktopIdentifier: 'com.zlay.sw.notes.desktop',
   officialDomain: 'https://api.example.com',
   apiBaseUrlDev: 'http://127.0.0.1:8080',
   apiBaseUrlProd: 'https://api.example.com',
-  version: '0.1.0-m0'
+  version: '0.1.0-m1',
+  wideBreakpoint: 900
 }
 
 /**
- * 获取当前使用的后端基础地址。
- * M0 阶段固定返回开发地址；M1 设置页接入「自托管服务器地址」配置后再改为读取本地存储。
+ * 获取当前使用的后端基础地址；App/桌面/Web 可在设置页覆盖为自托管地址。
  *
  * @returns 不带尾部斜杠的接口基础地址
  */
 export function getCurrentApiBaseUrl(): string {
+  const saved = uni.getStorageSync(SERVER_URL_STORAGE_KEY)
+  if (typeof saved === 'string' && saved.length > 0) {
+    return saved.replace(/\/+$/, '')
+  }
   return APP_CONFIG.apiBaseUrlDev
+}
+
+/**
+ * 保存自托管服务器地址；传入空串恢复默认地址。
+ * 小程序因合法域名限制不调用本函数。
+ *
+ * @param url 用户填写的服务端地址
+ */
+export function setCurrentApiBaseUrl(url: string): void {
+  const trimmed = url.trim().replace(/\/+$/, '')
+  if (trimmed.length === 0) {
+    uni.removeStorageSync(SERVER_URL_STORAGE_KEY)
+  } else {
+    uni.setStorageSync(SERVER_URL_STORAGE_KEY, trimmed)
+  }
+}
+
+/**
+ * 判断当前是否为宽屏布局（Web/桌面或大屏设备）。
+ *
+ * @returns 窗口宽度 >= 900 时返回 true
+ */
+export function isWideScreen(): boolean {
+  const info = uni.getWindowInfo()
+  return info.windowWidth >= APP_CONFIG.wideBreakpoint
 }

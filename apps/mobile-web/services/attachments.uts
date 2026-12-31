@@ -1,0 +1,121 @@
+// 本文件负责图片选择、上传前压缩、上传与临时签名 URL 换取。
+// 规格约束：最长边 1920px、单张 ≤10MB、格式 jpg/png/gif/webp（gif 不压缩保动画）。
+// 正文只写 attachment://{id}，渲染时再向后端批量换 1 小时有效的签名 URL。
+import { postRequest, uploadImage } from './http.uts'
+
+export interface UploadResult {
+  id: string
+  width: number | null
+  height: number | null
+  sizeBytes: number
+}
+
+/** 允许的图片扩展名（小写）。 */
+const ALLOWED_EXTS = ['jpg', 'jpeg', 'png', 'gif', 'webp']
+const MAX_EDGE = 1920
+
+/** 截取文件名扩展名并转小写。 */
+function extOf(path: string): string {
+  const clean = path.split('?')[0]
+  const dot = clean.lastIndexOf('.')
+  return dot < 0 ? '' : clean.slice(dot + 1).toLowerCase()
+}
+
+/** 按最长边 1920 等比计算压缩后的宽高；不需要压缩时返回原尺寸。 */
+function targetSize(width: number, height: number): number[] {
+  const longest = Math.max(width, height)
+  if (longest <= MAX_EDGE || longest <= 0) {
+    return [width, height]
+  }
+  const ratio = MAX_EDGE / longest
+  return [Math.round(width * ratio), Math.round(height * ratio)]
+}
+
+/**
+ * 校验、按需压缩并上传一张图片。
+ *
+ * @param filePath 本地图片路径
+ * @param noteId 可选：首次插入所在笔记 ID
+ * @returns 附件上传结果
+ */
+export function uploadPickedImage(filePath: string, noteId: string): Promise<UploadResult> {
+  // H5 粘贴/拖拽得到的 blob: URL 没有扩展名，放宽此处检查，由后端按文件头魔数严格校验
+  const isBlobUrl = filePath.startsWith('blob:')
+  const ext = extOf(filePath)
+  if (!isBlobUrl && ALLOWED_EXTS.indexOf(ext) < 0) {
+    return Promise.reject({ code: 'INVALID_IMAGE', message: '仅支持 jpg/png/gif/webp 图片' })
+  }
+
+  return new Promise((resolve, reject) => {
+    uni.getImageInfo({
+      src: filePath,
+      success: (info) => {
+        // 文件大小由后端按实际字节数校验（≤10MB），客户端只负责按最长边压缩
+        const size = targetSize(info.width, info.height)
+        const compressedWidth = size[0]
+        const compressedHeight = size[1]
+        const needCompress = ext !== 'gif' && (compressedWidth !== info.width || compressedHeight !== info.height)
+        if (!needCompress) {
+          uploadImage(filePath, noteId, info.width, info.height).then(resolve, reject)
+          return
+        }
+        // 压缩失败时退回原图上传，保证流程不中断（后端仍会校验 10MB 上限）
+        uni.compressImage({
+          src: filePath,
+          quality: 80,
+          compressedWidth: compressedWidth,
+          compressedHeight: compressedHeight,
+          success: (compressed) => {
+            uploadImage(compressed.tempFilePath, noteId, compressedWidth, compressedHeight)
+              .then(resolve, reject)
+          },
+          fail: () => {
+            uploadImage(filePath, noteId, info.width, info.height).then(resolve, reject)
+          }
+        })
+      },
+      fail: () => {
+        uploadImage(filePath, noteId, 0, 0).then(resolve, reject)
+      }
+    })
+  })
+}
+
+/**
+ * 从相册/拍照（小程序与 App）选择并上传一张图片。
+ * Web/桌面的粘贴截图与拖拽文件在编辑器中直接调用 uploadPickedImage。
+ *
+ * @param noteId 可选：所属笔记 ID
+ * @returns 附件上传结果；用户取消选择时返回 null
+ */
+export function chooseAndUploadImage(noteId: string): Promise<UploadResult | null> {
+  return new Promise((resolve, reject) => {
+    uni.chooseImage({
+      count: 1,
+      sizeType: ['compressed'],
+      sourceType: ['album', 'camera'],
+      success: (res) => {
+        const paths = res.tempFilePaths
+        if (paths.length === 0) {
+          resolve(null)
+          return
+        }
+        uploadPickedImage(paths[0], noteId).then(resolve, reject)
+      },
+      fail: () => {
+        // 用户取消选择按 null 处理，不弹错误
+        resolve(null)
+      }
+    })
+  })
+}
+
+/**
+ * 批量换取附件的临时签名 URL；后端只返回属于当前用户的附件。
+ *
+ * @param ids 附件 UUID 列表
+ * @returns id -> {url, expiresAt} 映射
+ */
+export function resolveAttachments(ids: string[]): Promise<any> {
+  return postRequest('/api/attachments/resolve', { ids: ids })
+}

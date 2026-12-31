@@ -26,6 +26,8 @@ services:
       R2_SECRET_KEY: ${R2_SECRET_KEY:-}
       R2_BUCKET: ${R2_BUCKET:-sw-notes-images}
       LOCAL_STORAGE_DIR: /data/uploads
+      # 本地存储签名图片 URL 的对外基础地址；真机调试填电脑局域网 IP 或正式域名
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:--Xmx512m}
     volumes:
       - sw_notes_uploads:/data/uploads

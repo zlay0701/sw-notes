@@ -34,6 +34,8 @@ apps/desktop/src-tauri/gen/
 *.tmp
 *.swp
 *~
+__pycache__/
+*.pyc
 
 # ---- IDE 与编辑器 ----
 .idea/

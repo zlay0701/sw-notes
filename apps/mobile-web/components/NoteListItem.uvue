@@ -1,0 +1,357 @@
+<!--
+  本文件负责笔记列表项：标题、摘要（搜索时高亮命中词）、修改时间、所属文件夹名与置顶/收藏标记。
+  窄屏支持左滑展开操作区（也提供「更多」按钮兜底）；宽屏支持右键菜单并保留常驻操作按钮。
+  回收站内的操作切换为「恢复 / 彻底删除」。
+-->
+<template>
+  <view :id="'note-item-' + note.id" class="item" @touchstart="onTouchStart" @touchend="onTouchEnd" @click="onOpen">
+    <view v-if="menuOpen && wide" class="item__context-menu">
+      <view v-if="isTrash" class="item__op-group">
+        <text class="item__op" @click.stop="runMenuAction('restore', item.id)">恢复</text>
+        <text class="item__op item__op--danger" @click.stop="runMenuAction('permanent-delete', item.id)">彻底删除</text>
+      </view>
+      <view v-else class="item__op-group">
+        <text class="item__op" @click.stop="runMenuAction('pin', item)">{{ item.pinned ? '取消置顶' : '置顶' }}</text>
+        <text class="item__op" @click.stop="runMenuAction('favorite', item)">{{ item.favorite ? '取消收藏' : '收藏' }}</text>
+        <text class="item__op item__op--danger" @click.stop="runMenuAction('delete', item.id)">删除</text>
+      </view>
+    </view>
+    <view class="item__main">
+      <view class="item__title-row">
+        <text class="item__title">{{ item.title ? item.title : '无标题' }}</text>
+        <text v-if="item.pinned" class="item__badge item__badge--pin">置顶</text>
+        <text v-if="item.favorite" class="item__badge item__badge--fav">收藏</text>
+      </view>
+
+      <view class="item__summary">
+        <text v-for="(part, pi) in summaryParts" :key="pi"
+              :class="part.hit ? 'item__span item__span--hit' : 'item__span'">{{ part.text }}</text>
+      </view>
+
+      <view class="item__meta">
+        <text class="item__time">{{ formatTime(item.updatedAt) }}</text>
+        <text v-if="showFolder" class="item__folder">{{ item.folderName ? item.folderName : '未分类' }}</text>
+        <text v-if="!wide && !isTrash" class="item__more" @click.stop="toggleActions">更多</text>
+      </view>
+    </view>
+
+    <view v-if="actionsVisible" class="item__actions">
+      <view v-if="isTrash" class="item__op-group">
+        <text class="item__op" @click.stop="emit('restore', item.id)">恢复</text>
+        <text class="item__op item__op--danger" @click.stop="emit('permanent-delete', item.id)">彻底删除</text>
+      </view>
+      <view v-else class="item__op-group">
+        <text class="item__op" @click.stop="emit('pin', item)">{{ item.pinned ? '取消置顶' : '置顶' }}</text>
+        <text class="item__op" @click.stop="emit('favorite', item)">{{ item.favorite ? '取消收藏' : '收藏' }}</text>
+        <text class="item__op item__op--danger" @click.stop="emit('delete', item.id)">删除</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup>
+import { ref, computed } from 'vue'
+import { NoteListItem } from '../services/notes.uts'
+
+interface HighlightPart {
+  text: string
+  hit: boolean
+}
+
+const props = defineProps({
+  item: { type: Object, required: true },
+  showFolder: { type: Boolean, default: false },
+  isTrash: { type: Boolean, default: false },
+  wide: { type: Boolean, default: false },
+  keywords: { type: Array, default: () => [] }
+})
+
+const emit = defineEmits(['open', 'pin', 'favorite', 'delete', 'restore', 'permanent-delete'])
+
+const actionsOpen = ref(false)
+const menuOpen = ref(false)
+const touchStartX = ref(0)
+
+/** 宽屏常驻操作按钮；窄屏仅在左滑或点「更多」后显示。 */
+const actionsVisible = computed(() => props.wide || actionsOpen.value)
+
+/** 搜索时优先显示命中上下文片段，否则显示普通摘要。 */
+const note = computed(() => props.item as NoteListItem)
+const summaryText = computed(() => {
+  const n = note.value
+  return n.snippet && n.snippet.length > 0 ? n.snippet : n.excerpt
+})
+
+const summaryParts = computed(() => highlightParts(summaryText.value, props.keywords as string[]))
+
+/** 把文本按关键词拆成普通片段与高亮片段。 */
+function highlightParts(text: string, keywords: string[]): HighlightPart[] {
+  if (text.length === 0) {
+    return []
+  }
+  const lower = text.toLowerCase()
+  const lowered = keywords.map((word: string) => word.toLowerCase()).filter((word: string) => word.length > 0)
+  const parts: HighlightPart[] = []
+  let cursor = 0
+  while (cursor < text.length) {
+    let hitLength = 0
+    for (let i = 0; i < lowered.length; i++) {
+      if (lower.startsWith(lowered[i], cursor) && lowered[i].length > hitLength) {
+        hitLength = lowered[i].length
+      }
+    }
+    if (hitLength > 0) {
+      parts.push({ text: text.slice(cursor, cursor + hitLength), hit: true })
+      cursor += hitLength
+      continue
+    }
+    let end = cursor + 1
+    while (end < text.length) {
+      let nextHit = false
+      for (let i = 0; i < lowered.length; i++) {
+        if (lower.startsWith(lowered[i], end)) {
+          nextHit = true
+          break
+        }
+      }
+      if (nextHit) {
+        break
+      }
+      end++
+    }
+    parts.push({ text: text.slice(cursor, end), hit: false })
+    cursor = end
+  }
+  return parts
+}
+
+/**
+ * 把 ISO UTC 时间转成简短展示文本。
+ *
+ * @param iso ISO 8601 UTC 字符串
+ * @returns YYYY-MM-DD HH:mm
+ */
+function formatTime(iso: string): string {
+  if (!iso || iso.length < 16) {
+    return ''
+  }
+  return iso.slice(0, 16).replace('T', ' ') + ' UTC'
+}
+
+/** 记录触摸起点，用于窄屏左滑手势。 */
+function onTouchStart(event: any): void {
+  if (props.wide || !event || !event.touches || event.touches.length === 0) {
+    return
+  }
+  touchStartX.value = event.touches[0].clientX
+}
+
+/** 左滑超过 50px 展开操作区，右滑收起。 */
+function onTouchEnd(event: any): void {
+  if (props.wide || !event || !event.changedTouches || event.changedTouches.length === 0) {
+    return
+  }
+  const deltaX = event.changedTouches[0].clientX - touchStartX.value
+  if (deltaX < -50) {
+    actionsOpen.value = true
+  } else if (deltaX > 50) {
+    actionsOpen.value = false
+  }
+}
+
+/** 切换窄屏操作区。 */
+function toggleActions(): void {
+  actionsOpen.value = !actionsOpen.value
+}
+
+/** 点击列表项进入编辑/只读预览。 */
+function onOpen(): void {
+  if (actionsOpen.value || menuOpen.value) {
+    actionsOpen.value = false
+    menuOpen.value = false
+    return
+  }
+  emit('open', note.value)
+}
+
+/**
+ * 执行右键菜单操作后立即收起菜单。
+ *
+ * @param action 事件名
+ * @param payload 事件参数
+ */
+function runMenuAction(action: string, payload: any): void {
+  menuOpen.value = false
+  emit(action, payload)
+}
+
+// #ifdef H5
+/** H5/桌面右键菜单：阻止浏览器默认菜单并弹出本项操作菜单。 */
+function onContextMenu(event: any): void {
+  if (!props.wide) {
+    return
+  }
+  if (event && event.preventDefault) {
+    event.preventDefault()
+  }
+  menuOpen.value = true
+}
+
+/** 绑定原生 contextmenu 事件；uni-app x 组件事件不暴露原生 MouseEvent。 */
+function bindContextMenu(): void {
+  if (typeof document === 'undefined') {
+    return
+  }
+  const el = document.getElementById('note-item-' + note.value.id)
+  if (el) {
+    el.addEventListener('contextmenu', onContextMenu)
+  }
+}
+
+/** 组件销毁时移除监听，避免内存泄漏。 */
+function unbindContextMenu(): void {
+  if (typeof document === 'undefined') {
+    return
+  }
+  const el = document.getElementById('note-item-' + note.value.id)
+  if (el) {
+    el.removeEventListener('contextmenu', onContextMenu)
+  }
+}
+
+onMounted(() => {
+  bindContextMenu()
+})
+
+onUnmounted(() => {
+  unbindContextMenu()
+})
+// #endif
+</script>
+
+<style>
+.item {
+  position: relative;
+  background-color: #ffffff;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 8px;
+}
+
+.item__context-menu {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  z-index: 10;
+  background-color: #ffffff;
+  border-width: 1px;
+  border-color: #e5e7eb;
+  border-style: solid;
+  border-radius: 6px;
+  padding: 4px;
+}
+
+.item__main {
+  flex-direction: column;
+}
+
+.item__title-row {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.item__title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #111827;
+  max-width: 240px;
+}
+
+.item__badge {
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  margin-left: 6px;
+}
+
+.item__badge--pin {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+}
+
+.item__badge--fav {
+  background-color: #fef3c7;
+  color: #b45309;
+}
+
+.item__summary {
+  margin-top: 6px;
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.item__span {
+  font-size: 13px;
+  color: #6b7280;
+  line-height: 1.6;
+}
+
+.item__span--hit {
+  color: #b91c1c;
+  font-weight: 700;
+  background-color: #fef9c3;
+}
+
+.item__meta {
+  margin-top: 6px;
+  flex-direction: row;
+  align-items: center;
+}
+
+.item__time {
+  font-size: 11px;
+  color: #9ca3af;
+}
+
+.item__folder {
+  font-size: 11px;
+  color: #2563eb;
+  margin-left: 10px;
+}
+
+.item__more {
+  font-size: 11px;
+  color: #6b7280;
+  margin-left: auto;
+  padding: 2px 6px;
+}
+
+.item__op-group {
+  flex-direction: row;
+  flex-wrap: wrap;
+}
+
+.item__actions {
+  flex-direction: row;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top-width: 1px;
+  border-top-color: #e5e7eb;
+  border-top-style: solid;
+}
+
+.item__op {
+  font-size: 12px;
+  color: #2563eb;
+  padding: 4px 10px;
+  margin-right: 6px;
+  background-color: #eff6ff;
+  border-radius: 4px;
+}
+
+.item__op--danger {
+  color: #b91c1c;
+  background-color: #fee2e2;
+}
+</style>

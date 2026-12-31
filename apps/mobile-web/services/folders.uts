@@ -1,0 +1,44 @@
+// 本文件负责一级文件夹（分类）接口调用。
+import { getRequest, postRequest, putRequest, deleteRequest } from './http.uts'
+
+export interface FolderItem {
+  id: number
+  name: string
+  sort: number
+  noteCount: number
+}
+
+/** 获取当前用户全部文件夹及笔记数。 */
+export function listFolders(): Promise<FolderItem[]> {
+  return getRequest('/api/folders')
+}
+
+/**
+ * 新建文件夹；同名返回 409。
+ *
+ * @param name 文件夹名称，1-64 字符
+ * @returns 新建的文件夹
+ */
+export function createFolder(name: string): Promise<FolderItem> {
+  return postRequest('/api/folders', { name: name })
+}
+
+/**
+ * 重命名文件夹。
+ *
+ * @param id 文件夹 ID
+ * @param name 新名称
+ * @returns 更新后的文件夹
+ */
+export function renameFolder(id: number, name: string): Promise<FolderItem> {
+  return putRequest('/api/folders/' + id, { name: name })
+}
+
+/**
+ * 删除文件夹；其中笔记移到未分类。
+ *
+ * @param id 文件夹 ID
+ */
+export function deleteFolder(id: number): Promise<void> {
+  return deleteRequest('/api/folders/' + id).then(() => {})
+}

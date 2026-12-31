@@ -1,0 +1,685 @@
+<!--
+  本文件负责笔记编辑/预览组件：窄屏由 pages/editor 全屏承载，宽屏嵌在列表页右列。
+  功能：工具栏、1 秒防抖自动保存、状态提示、乐观锁冲突处理、Markdown 预览、插图、回收站只读操作。
+  安全约束：预览先把 attachment:// 换成后端签名 URL，再解析为结构化块交给 MarkdownView（不拼 HTML）。
+-->
+<template>
+  <view class="editor">
+    <view class="editor__toolbar">
+      <text v-if="!wide" class="editor__tool" @click="onBack">返回</text>
+      <text v-if="!isTrash" class="editor__tool" @click="onPickFolder">文件夹：{{ folderLabel }}</text>
+      <text v-if="!isTrash" class="editor__tool" @click="onTogglePin">{{ pinned ? '取消置顶' : '置顶' }}</text>
+      <text v-if="!isTrash" class="editor__tool" @click="onToggleFavorite">{{ favorite ? '取消收藏' : '收藏' }}</text>
+      <text v-if="!isTrash" class="editor__tool" @click="onInsertImage">插图</text>
+      <text v-if="!isTrash" class="editor__tool" @click="onTogglePreview">{{ isPreview ? '编辑' : '预览' }}</text>
+      <text v-if="!isTrash" class="editor__tool editor__tool--danger" @click="onDelete">删除</text>
+      <view v-if="isTrash" class="editor__toolbar-group">
+        <text class="editor__tool" @click="onRestore">恢复</text>
+        <text class="editor__tool editor__tool--danger" @click="onPermanentDelete">彻底删除</text>
+      </view>
+    </view>
+
+    <view class="editor__status">
+      <text :class="statusClass">{{ statusText }}</text>
+      <text v-if="saveState === 'failed'" class="editor__retry" @click="retrySave">重试</text>
+    </view>
+
+    <text v-if="errorText.length > 0" class="editor__error">{{ errorText }}</text>
+    <view v-if="conflictDraft" class="editor__conflict">
+      <text class="editor__conflict-text">本地改动已保留为草稿，可另存为新笔记避免覆盖。</text>
+      <text class="editor__retry" @click="saveAsNewNote">另存为新笔记</text>
+    </view>
+
+    <textarea v-if="!isPreview" id="sw-editor-textarea" class="editor__textarea"
+              :value="content" :disabled="isTrash" placeholder="用 Markdown 开始记录..."
+              @input="onContentInput" />
+
+    <scroll-view v-else class="editor__preview" :scroll-y="true">
+      <MarkdownView :blocks="blocks" />
+      <text v-if="blocks.length === 0" class="editor__empty-preview">暂无内容</text>
+    </scroll-view>
+  </view>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import MarkdownView from './MarkdownView.uvue'
+import { FolderItem } from '../services/folders.uts'
+import { NoteDetail } from '../services/notes.uts'
+import { getNote, createNote, saveNote, setPinned, setFavorite, softDeleteNote,
+         restoreNote, permanentDeleteNote } from '../services/notes.uts'
+import { chooseAndUploadImage, uploadPickedImage, resolveAttachments, UploadResult } from '../services/attachments.uts'
+import { replaceAttachmentUrls, parseMarkdown, MdBlock, SignedUrlEntry } from '../services/markdown.uts'
+import { RequestFailure } from '../services/http.uts'
+
+const props = defineProps({
+  noteId: { type: String, default: '' },
+  initialFolderId: { type: Number, default: null },
+  folders: { type: Array, default: () => [] },
+  wide: { type: Boolean, default: false }
+})
+
+const emit = defineEmits(['saved', 'deleted', 'restored', 'back'])
+
+const note = ref<NoteDetail | null>(null)
+const content = ref('')
+const folderId = ref<number | null>(props.initialFolderId)
+const pinned = ref(false)
+const favorite = ref(false)
+const version = ref(0)
+const isPreview = ref(false)
+const saveState = ref('idle') // idle | dirty | saving | saved | failed
+const errorText = ref('')
+const conflictDraft = ref(false)
+const conflictLatest = ref<NoteDetail | null>(null)
+const blocks = ref([] as MdBlock[])
+const cursor = ref(0)
+let saveTimer: any = null
+const signedUrlCache: any = {}
+
+const folderList = computed(() => props.folders as FolderItem[])
+const isTrash = computed(() => note.value !== null && note.value.deletedAt !== null)
+
+/** 当前文件夹显示名。 */
+const folderLabel = computed(() => {
+  if (folderId.value === null) {
+    return '未分类'
+  }
+  const found = folderList.value.find((f: FolderItem) => f.id === folderId.value)
+  return found ? found.name : '未分类'
+})
+
+/** 自动保存状态的可读提示。 */
+const statusText = computed(() => {
+  switch (saveState.value) {
+    case 'dirty': return '待保存...'
+    case 'saving': return '保存中...'
+    case 'saved': return '已保存'
+    case 'failed': return '保存失败'
+    default: return ''
+  }
+})
+
+/** 根据保存状态切换提示颜色。 */
+const statusClass = computed(() => {
+  if (saveState.value === 'failed') return 'editor__status-text editor__status-text--fail'
+  if (saveState.value === 'saving' || saveState.value === 'dirty') return 'editor__status-text editor__status-text--pending'
+  return 'editor__status-text editor__status-text--ok'
+})
+
+/**
+ * 把笔记详情应用到组件状态。
+ *
+ * @param detail 服务端返回的笔记详情
+ */
+function applyNote(detail: NoteDetail): void {
+  note.value = detail
+  content.value = detail.contentMd
+  folderId.value = detail.folderId
+  pinned.value = detail.pinned
+  favorite.value = detail.favorite
+  version.value = detail.version
+  errorText.value = ''
+  conflictDraft.value = false
+  conflictLatest.value = null
+  saveNoteCache(detail)
+}
+
+/** 缓存已打开过的笔记，供断网时查看。 */
+function saveNoteCache(detail: NoteDetail): void {
+  uni.setStorageSync('sw_cached_note_' + detail.id, JSON.stringify(detail))
+}
+
+/** 读取本地笔记缓存；无缓存返回 null。 */
+function readNoteCache(id: string): NoteDetail | null {
+  const raw = uni.getStorageSync('sw_cached_note_' + id)
+  if (typeof raw !== 'string' || raw.length === 0) {
+    return null
+  }
+  try {
+    return JSON.parse(raw) as NoteDetail
+  } catch (e) {
+    return null
+  }
+}
+
+/** 加载指定笔记；断网时退回本地缓存。 */
+function loadNote(id: string): void {
+  getNote(id).then((detail: NoteDetail) => {
+    applyNote(detail)
+    checkDraft(id)
+  }, (err: any) => {
+    const cached = readNoteCache(id)
+    if (cached) {
+      applyNote(cached)
+      errorText.value = '网络不可用，当前显示本地缓存'
+    } else {
+      errorText.value = (err as RequestFailure).message || '加载笔记失败'
+    }
+  })
+}
+
+/** 若本地存在该笔记的未保存草稿，询问是否恢复。 */
+function checkDraft(id: string): void {
+  const draftKey = 'sw_draft_' + id
+  const draft = uni.getStorageSync(draftKey)
+  if (typeof draft !== 'string' || draft.length === 0 || draft === note.value?.contentMd) {
+    return
+  }
+  uni.showModal({
+    title: '发现未保存草稿',
+    content: '上次保存失败的本地草稿是否恢复？',
+    success: (res) => {
+      if (res.confirm) {
+        content.value = draft
+        saveState.value = 'dirty'
+      } else {
+        uni.removeStorageSync(draftKey)
+      }
+    }
+  })
+}
+
+/** 输入正文或移动光标时重置 1 秒防抖定时器。 */
+function onContentInput(event: any): void {
+  content.value = event.detail.value
+  if (event.detail.cursor !== undefined) {
+    cursor.value = event.detail.cursor
+  }
+  markDirty()
+}
+
+/** 标记内容有变更并安排 1 秒后自动保存。 */
+function markDirty(): void {
+  if (isTrash.value) {
+    return
+  }
+  saveState.value = 'dirty'
+  errorText.value = ''
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer)
+  }
+  saveTimer = setTimeout(() => {
+    saveNow()
+  }, 1000)
+}
+
+/**
+ * 执行保存；新建空内容不落库，已有笔记空内容拒绝保存并保留草稿。
+ *
+ * @returns 是否保存成功
+ */
+function saveNow(): Promise<boolean> {
+  if (isTrash.value) {
+    return Promise.resolve(true)
+  }
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  const text = content.value
+  const hasImage = text.indexOf('attachment://') >= 0
+  if (text.trim().length === 0 && !hasImage) {
+    if (note.value === null) {
+      // 新建空草稿离开即丢弃，不请求后端
+      saveState.value = 'idle'
+      return Promise.resolve(true)
+    }
+    saveState.value = 'failed'
+    errorText.value = '空笔记不保存，请输入内容'
+    return Promise.resolve(false)
+  }
+
+  saveState.value = 'saving'
+  const task = note.value === null
+    ? createNote(folderId.value, text)
+    : saveNote(note.value.id, text, folderId.value, version.value)
+
+  return task.then((detail: NoteDetail) => {
+    saveState.value = 'saved'
+    applyNote(detail)
+    uni.removeStorageSync('sw_draft_' + (props.noteId || 'new'))
+    emit('saved', detail)
+    return true
+  }, (err: any) => {
+    const failure = err as RequestFailure
+    saveState.value = 'failed'
+    // 保存失败保留本地草稿，联网后可重试，不静默丢弃用户输入
+    uni.setStorageSync('sw_draft_' + (props.noteId || 'new'), text)
+    if (failure.statusCode === 409 && failure.latestNote) {
+      const latest = failure.latestNote as NoteDetail
+      conflictLatest.value = latest
+      errorText.value = '已在其他设备修改'
+      uni.showModal({
+        title: '已在其他设备修改',
+        content: '服务端有更新版本。确认加载最新版并放弃本次改动？取消则保留本地草稿，可另存为新笔记。',
+        success: (res) => {
+          if (res.confirm) {
+            applyNote(latest)
+          } else {
+            conflictDraft.value = true
+          }
+        }
+      })
+    } else {
+      errorText.value = failure.message || '保存失败，请重试'
+    }
+    return false
+  })
+}
+
+/** 手动重试保存。 */
+function retrySave(): void {
+  saveNow()
+}
+
+/** 把当前本地改动另存为新笔记，避免覆盖其他设备的更新。 */
+function saveAsNewNote(): void {
+  createNote(folderId.value, content.value).then((detail: NoteDetail) => {
+    saveState.value = 'saved'
+    applyNote(detail)
+    uni.removeStorageSync('sw_draft_' + (props.noteId || 'new'))
+    emit('saved', detail)
+  }, (err: any) => {
+    errorText.value = (err as RequestFailure).message || '另存失败'
+  })
+}
+
+/** 返回前先尝试保存未提交内容。 */
+function onBack(): void {
+  saveNow().then(() => {
+    emit('back')
+  })
+}
+
+/** 选择所属文件夹（未分类 + 自定义文件夹）。 */
+function onPickFolder(): void {
+  const names: string[] = ['未分类']
+  for (let i = 0; i < folderList.value.length; i++) {
+    names.push(folderList.value[i].name)
+  }
+  uni.showActionSheet({
+    itemList: names,
+    success: (res) => {
+      folderId.value = res.tapIndex === 0 ? null : folderList.value[res.tapIndex - 1].id
+      markDirty()
+    }
+  })
+}
+
+/** 切换置顶（先保存正文，避免未保存内容被状态切换打断）。 */
+function onTogglePin(): void {
+  saveNow().then((ok: boolean) => {
+    if (!ok || note.value === null) {
+      return
+    }
+    const current = note.value
+    const target = !pinned.value
+    setPinned(current.id, target).then(() => {
+      pinned.value = target
+      current.pinned = target
+      emit('saved', current)
+    }, (err: any) => {
+      errorText.value = (err as RequestFailure).message || '操作失败'
+    })
+  })
+}
+
+/** 切换收藏。 */
+function onToggleFavorite(): void {
+  saveNow().then((ok: boolean) => {
+    if (!ok || note.value === null) {
+      return
+    }
+    const current = note.value
+    const target = !favorite.value
+    setFavorite(current.id, target).then(() => {
+      favorite.value = target
+      current.favorite = target
+      emit('saved', current)
+    }, (err: any) => {
+      errorText.value = (err as RequestFailure).message || '操作失败'
+    })
+  })
+}
+
+/** 在光标处插入图片标记。 */
+function insertImageMarker(id: string): void {
+  const marker = '![图片](attachment://' + id + ')'
+  const pos = Math.min(cursor.value, content.value.length)
+  content.value = content.value.slice(0, pos) + marker + content.value.slice(pos)
+  cursor.value = pos + marker.length
+  markDirty()
+}
+
+/** 选择相册/拍照并插入图片；H5 也复用 uni.chooseImage 选文件。 */
+function onInsertImage(): void {
+  saveNow().then((ok: boolean) => {
+    if (!ok) {
+      return
+    }
+    const currentId = note.value ? note.value.id : ''
+    chooseAndUploadImage(currentId).then((result: any) => {
+      if (result && result.id) {
+        insertImageMarker(result.id as string)
+      }
+    }, (err: any) => {
+      errorText.value = (err as RequestFailure).message || '插图失败'
+    })
+  })
+}
+
+/**
+ * 收集正文中需要换链的附件 ID，并缓存 1 小时有效的签名 URL。
+ *
+ * @param text Markdown 正文
+ * @returns 可渲染的 Markdown 正文
+ */
+function resolveImageUrls(text: string): Promise<string> {
+  const pattern = /attachment:\/\/([0-9a-zA-Z_-]+)/g
+  const ids: string[] = []
+  let match = pattern.exec(text)
+  while (match !== null) {
+    if (ids.indexOf(match[1]) < 0) {
+      ids.push(match[1])
+    }
+    match = pattern.exec(text)
+  }
+  if (ids.length === 0) {
+    return Promise.resolve(text)
+  }
+  const now = Date.now()
+  const missing: string[] = []
+  for (let i = 0; i < ids.length; i++) {
+    const cached = signedUrlCache[ids[i]]
+    // 提前 1 分钟视为过期，避免渲染到刚好失效的链接
+    if (!cached || cached.refreshAt < now) {
+      missing.push(ids[i])
+    }
+  }
+  const fetchTask = missing.length > 0
+    ? resolveAttachments(missing).then((resolved: any) => {
+        for (let i = 0; i < missing.length; i++) {
+          const item = resolved[missing[i]]
+          if (item && item.url) {
+            const expireMs = new Date(item.expiresAt).getTime() - 60000
+            signedUrlCache[missing[i]] = { url: item.url, refreshAt: expireMs }
+          }
+        }
+      })
+    : Promise.resolve(null)
+
+  return fetchTask.then(() => {
+    const entries: SignedUrlEntry[] = []
+    for (let i = 0; i < ids.length; i++) {
+      const cached = signedUrlCache[ids[i]]
+      if (cached) {
+        entries.push({ id: ids[i], url: cached.url })
+      }
+    }
+    return replaceAttachmentUrls(text, entries)
+  })
+}
+
+/** 切换编辑/预览，并在进入预览时批量换取签名 URL。 */
+function onTogglePreview(): void {
+  if (isPreview.value) {
+    isPreview.value = false
+    // #ifdef H5
+    bindH5ImageEvents()
+    // #endif
+    return
+  }
+  isPreview.value = true
+  resolveImageUrls(content.value).then((resolved: string) => {
+    blocks.value = parseMarkdown(resolved)
+  }, () => {
+    blocks.value = parseMarkdown(content.value)
+    errorText.value = '图片地址换取失败，请检查网络'
+  })
+}
+
+/** 删除到回收站（二次确认）；新建未落库草稿直接丢弃。 */
+function onDelete(): void {
+  if (note.value === null) {
+    uni.showModal({
+      title: '丢弃草稿',
+      content: '草稿尚未保存，确认丢弃？',
+      success: (res) => {
+        if (res.confirm) {
+          emit('back')
+        }
+      }
+    })
+    return
+  }
+  const targetId = note.value.id
+  uni.showModal({
+    title: '删除笔记',
+    content: '删除后进入回收站，可随时恢复。确认删除？',
+    success: (res) => {
+      if (res.confirm) {
+        softDeleteNote(targetId).then(() => {
+          emit('deleted', targetId)
+        }, (err: any) => {
+          errorText.value = (err as RequestFailure).message || '删除失败'
+        })
+      }
+    }
+  })
+}
+
+/** 从回收站恢复笔记。 */
+function onRestore(): void {
+  if (note.value === null) {
+    return
+  }
+  restoreNote(note.value.id).then((detail: NoteDetail) => {
+    applyNote(detail)
+    emit('restored', detail)
+  }, (err: any) => {
+    errorText.value = (err as RequestFailure).message || '恢复失败'
+  })
+}
+
+/** 彻底删除回收站内笔记并连带删图（二次确认）。 */
+function onPermanentDelete(): void {
+  if (note.value === null) {
+    return
+  }
+  const targetId = note.value.id
+  uni.showModal({
+    title: '彻底删除',
+    content: '彻底删除后笔记与其图片将无法恢复，确认继续？',
+    success: (res) => {
+      if (res.confirm) {
+        permanentDeleteNote(targetId).then(() => {
+          emit('deleted', targetId)
+        }, (err: any) => {
+          errorText.value = (err as RequestFailure).message || '删除失败'
+        })
+      }
+    }
+  })
+}
+
+// #ifdef H5
+/** H5 粘贴截图 upload：把 File 转成 blob URL 后走统一上传流程。 */
+function handleH5Files(files: any): void {
+  if (!files || files.length === 0) {
+    return
+  }
+  const file = files[0]
+  const blobUrl = URL.createObjectURL(file)
+  const currentId = note.value ? note.value.id : ''
+  uploadPickedImage(blobUrl, currentId).then((result: UploadResult) => {
+    URL.revokeObjectURL(blobUrl)
+    insertImageMarker(result.id)
+  }, () => {
+    URL.revokeObjectURL(blobUrl)
+    errorText.value = '粘贴/拖拽图片上传失败'
+  })
+}
+
+/** H5 粘贴事件监听。 */
+function onH5Paste(event: any): void {
+  if (event && event.clipboardData) {
+    handleH5Files(event.clipboardData.files)
+  }
+}
+
+/** H5 拖拽事件监听。 */
+function onH5Drop(event: any): void {
+  if (event && event.preventDefault) {
+    event.preventDefault()
+  }
+  if (event && event.dataTransfer) {
+    handleH5Files(event.dataTransfer.files)
+  }
+}
+
+/** 绑定 H5 原生粘贴与拖拽监听；uni-app x 组件事件不暴露原生 ClipboardEvent。 */
+function bindH5ImageEvents(): void {
+  // #ifdef H5
+  if (typeof document === 'undefined') {
+    return
+  }
+  const el = document.getElementById('sw-editor-textarea')
+  if (el) {
+    el.addEventListener('paste', onH5Paste)
+    el.addEventListener('drop', onH5Drop)
+  }
+  // #endif
+}
+
+/** 移除 H5 监听，避免组件销毁后内存泄漏。 */
+function unbindH5ImageEvents(): void {
+  // #ifdef H5
+  if (typeof document === 'undefined') {
+    return
+  }
+  const el = document.getElementById('sw-editor-textarea')
+  if (el) {
+    el.removeEventListener('paste', onH5Paste)
+    el.removeEventListener('drop', onH5Drop)
+  }
+  // #endif
+}
+// #endif
+
+onMounted(() => {
+  if (props.noteId.length > 0) {
+    loadNote(props.noteId)
+  }
+  // #ifdef H5
+  bindH5ImageEvents()
+  // #endif
+})
+
+onUnmounted(() => {
+  if (saveTimer !== null) {
+    clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  // 组件被切换或页面卸载时，若有未保存内容先发一次保存请求，避免丢失编辑
+  if (saveState.value === 'dirty') {
+    saveNow()
+  }
+  // #ifdef H5
+  unbindH5ImageEvents()
+  // #endif
+})
+</script>
+
+<style>
+.editor {
+  height: 100%;
+  flex-direction: column;
+  background-color: #ffffff;
+}
+
+.editor__toolbar-group {
+  flex-direction: row;
+}
+
+.editor__toolbar {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 8px 10px;
+  border-bottom-width: 1px;
+  border-bottom-color: #e5e7eb;
+  border-bottom-style: solid;
+}
+
+.editor__tool {
+  font-size: 12px;
+  color: #2563eb;
+  padding: 4px 8px;
+  margin-right: 2px;
+}
+
+.editor__tool--danger {
+  color: #b91c1c;
+}
+
+.editor__status {
+  flex-direction: row;
+  align-items: center;
+  padding: 4px 12px;
+}
+
+.editor__status-text {
+  font-size: 11px;
+}
+
+.editor__status-text--ok {
+  color: #15803d;
+}
+
+.editor__status-text--pending {
+  color: #6b7280;
+}
+
+.editor__status-text--fail {
+  color: #b91c1c;
+}
+
+.editor__retry {
+  font-size: 12px;
+  color: #2563eb;
+  margin-left: 10px;
+}
+
+.editor__error,
+.editor__conflict-text {
+  font-size: 12px;
+  color: #b91c1c;
+  padding: 4px 12px;
+}
+
+.editor__conflict {
+  flex-direction: row;
+  align-items: center;
+  background-color: #fef2f2;
+  padding: 6px 12px;
+}
+
+.editor__textarea {
+  flex: 1;
+  padding: 12px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: #1f2329;
+}
+
+.editor__preview {
+  flex: 1;
+  padding: 12px;
+}
+
+.editor__empty-preview {
+  font-size: 13px;
+  color: #9ca3af;
+}
+</style>

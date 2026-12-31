@@ -1,0 +1,147 @@
+// 本文件负责笔记 CRUD、置顶/收藏、回收站与全文搜索接口调用。
+// 分页默认每页 50 条，排序由后端按「置顶优先、修改时间倒序」保证。
+import { getRequest, postRequest, putRequest, patchRequest, deleteRequest } from './http.uts'
+
+export interface NoteListItem {
+  id: string
+  title: string
+  excerpt: string
+  folderId: number | null
+  folderName: string | null
+  pinned: boolean
+  favorite: boolean
+  updatedAt: string
+  snippet: string | null
+}
+
+export interface NotePage {
+  items: NoteListItem[]
+  total: number
+}
+
+export interface NoteDetail {
+  id: string
+  folderId: number | null
+  title: string
+  contentMd: string
+  pinned: boolean
+  favorite: boolean
+  version: number
+  deletedAt: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+/**
+ * 分页查询笔记；搜索范围跟随当前分类。
+ *
+ * @param scope all | pinned | favorite | uncategorized | folder | trash
+ * @param folderId scope=folder 时的文件夹 ID
+ * @param q 空格分隔的多关键词（全部命中）
+ * @param page 从 1 起
+ * @param size 每页条数
+ * @returns 列表与总数
+ */
+export function listNotes(scope: string, folderId: number | null, q: string,
+                          page: number, size: number): Promise<NotePage> {
+  let path = '/api/notes?scope=' + scope + '&page=' + page + '&size=' + size
+  if (folderId !== null) {
+    path += '&folderId=' + folderId
+  }
+  if (q.trim().length > 0) {
+    path += '&q=' + encodeURIComponent(q.trim())
+  }
+  return getRequest(path)
+}
+
+/**
+ * 新建笔记；空内容且无图片时后端返回 400。
+ *
+ * @param folderId 所属文件夹，null 为未分类
+ * @param contentMd Markdown 正文
+ * @returns 新建笔记详情
+ */
+export function createNote(folderId: number | null, contentMd: string): Promise<NoteDetail> {
+  return postRequest('/api/notes', { folderId: folderId, contentMd: contentMd })
+}
+
+/**
+ * 获取笔记详情。
+ *
+ * @param id 笔记 UUID
+ * @returns 笔记详情
+ */
+export function getNote(id: string): Promise<NoteDetail> {
+  return getRequest('/api/notes/' + id)
+}
+
+/**
+ * 保存正文与所属文件夹；version 冲突时后端返回 409 并附 latestNote。
+ *
+ * @param id 笔记 UUID
+ * @param contentMd Markdown 正文
+ * @param folderId 所属文件夹
+ * @param version 当前本地版本号
+ * @returns 更新后的笔记详情
+ */
+export function saveNote(id: string, contentMd: string, folderId: number | null,
+                         version: number): Promise<NoteDetail> {
+  return putRequest('/api/notes/' + id, {
+    contentMd: contentMd,
+    folderId: folderId,
+    version: version
+  })
+}
+
+/**
+ * 切换置顶状态（不改修改时间与版本号）。
+ *
+ * @param id 笔记 UUID
+ * @param pinned 是否置顶
+ */
+export function setPinned(id: string, pinned: boolean): Promise<void> {
+  return patchRequest('/api/notes/' + id + '/pin', { pinned: pinned }).then(() => {})
+}
+
+/**
+ * 切换收藏状态（不改修改时间与版本号）。
+ *
+ * @param id 笔记 UUID
+ * @param favorite 是否收藏
+ */
+export function setFavorite(id: string, favorite: boolean): Promise<void> {
+  return patchRequest('/api/notes/' + id + '/favorite', { favorite: favorite }).then(() => {})
+}
+
+/**
+ * 移入回收站；图片保留。
+ *
+ * @param id 笔记 UUID
+ */
+export function softDeleteNote(id: string): Promise<void> {
+  return deleteRequest('/api/notes/' + id).then(() => {})
+}
+
+/**
+ * 从回收站恢复。
+ *
+ * @param id 笔记 UUID
+ * @returns 恢复后的笔记详情
+ */
+export function restoreNote(id: string): Promise<NoteDetail> {
+  return postRequest('/api/notes/' + id + '/restore')
+}
+
+/**
+ * 彻底删除回收站内笔记并连带删图。
+ *
+ * @param id 笔记 UUID
+ */
+export function permanentDeleteNote(id: string): Promise<void> {
+  return deleteRequest('/api/notes/' + id + '/permanent').then(() => {})
+}
+
+/** 清空回收站（前端须二次确认后调用）。 */
+export function emptyTrash(): Promise<void> {
+  return deleteRequest('/api/notes/trash').then(() => {})
+}

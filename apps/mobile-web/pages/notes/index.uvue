@@ -1,0 +1,540 @@
+<!--
+  本文件负责笔记列表页：分类下拉框在搜索框上方；窄屏为单列列表+右下角新建，
+  宽屏为左列分类/搜索/列表 + 右列嵌入编辑器。支持下拉刷新、触底加载、本地缓存与多端同步刷新。
+-->
+<template>
+  <view :class="wide ? 'notes notes--wide' : 'notes'">
+    <view class="notes__left">
+      <view class="notes__top">
+        <CategoryDropdown :scope="scope" :folder-id="folderId" :folders="folders" :counts="counts"
+                          @select="onSelectCategory" @folders-changed="onFoldersChanged" @error="showError" />
+        <input class="notes__search" v-model="query" placeholder="搜索标题与正文（空格分隔多关键词）"
+               @input="onSearchInput" />
+        <view class="notes__top-actions">
+          <text v-if="scope === 'trash'" class="notes__link notes__link--danger" @click="onEmptyTrash">清空回收站</text>
+          <text class="notes__link" @click="onRefresh">刷新</text>
+          <text class="notes__link" @click="onOpenSettings">设置</text>
+        </view>
+      </view>
+
+      <text v-if="usingCache" class="notes__notice">当前显示本地缓存，联网后下拉刷新可同步</text>
+      <text v-if="errorText.length > 0" class="notes__error">{{ errorText }} <text class="notes__link" @click="retry">重试</text></text>
+
+      <scroll-view v-if="wide" class="notes__list" :scroll-y="true" @scrolltolower="onLoadMore">
+        <NoteListItem v-for="(item, idx) in items" :key="item.id" :item="item"
+                      :show-folder="showFolderColumn" :is-trash="scope === 'trash'"
+                      :wide="true" :keywords="keywords"
+                      @open="onOpenItem" @pin="onTogglePin" @favorite="onToggleFavorite"
+                      @delete="onDelete" @restore="onRestore" @permanent-delete="onPermanentDelete" />
+        <text v-if="items.length === 0 && !loading" class="notes__empty-list">{{ emptyText }}</text>
+        <text v-if="loading" class="notes__empty-list">加载中...</text>
+        <text v-else-if="items.length > 0 && items.length < total" class="notes__empty-list">上拉加载更多</text>
+      </scroll-view>
+
+      <view v-else class="notes__list">
+        <NoteListItem v-for="(item, idx) in items" :key="item.id" :item="item"
+                      :show-folder="showFolderColumn" :is-trash="scope === 'trash'"
+                      :wide="false" :keywords="keywords"
+                      @open="onOpenItem" @pin="onTogglePin" @favorite="onToggleFavorite"
+                      @delete="onDelete" @restore="onRestore" @permanent-delete="onPermanentDelete" />
+        <text v-if="items.length === 0 && !loading" class="notes__empty-list">{{ emptyText }}</text>
+        <text v-if="loading" class="notes__empty-list">加载中...</text>
+        <text v-else-if="items.length > 0 && items.length < total" class="notes__empty-list" @click="onLoadMore">点击加载更多</text>
+      </view>
+
+      <view v-if="!wide && scope !== 'trash'" class="notes__fab" @click="onNewNote">+</view>
+    </view>
+
+    <view v-if="wide" class="notes__right">
+      <NoteEditor v-if="selectedId.length > 0 || isCreating" :key="editorKey"
+                  :note-id="selectedId" :initial-folder-id="newNoteFolderId"
+                  :folders="folders" :wide="true"
+                  @saved="onEditorSaved" @deleted="onEditorDeleted" @restored="onEditorRestored" />
+      <view v-else class="notes__empty-editor">选择一篇笔记开始阅读或编辑</view>
+    </view>
+  </view>
+</template>
+
+<script setup>
+import { ref, computed, onLoad, onShow, onPullDownRefresh, onReachBottom, onUnmounted } from 'vue'
+import CategoryDropdown from '../../components/CategoryDropdown.uvue'
+import NoteListItem from '../../components/NoteListItem.uvue'
+import NoteEditor from '../../components/NoteEditor.uvue'
+import { isWideScreen } from '../../services/config.uts'
+import { listFolders, FolderItem } from '../../services/folders.uts'
+import { listNotes, setPinned, setFavorite, softDeleteNote, restoreNote,
+         permanentDeleteNote, emptyTrash, NoteListItem as NoteItem, NotePage } from '../../services/notes.uts'
+import { setCurrentCategory, getCurrentScope, getCurrentFolderId } from '../../stores/category.uts'
+import { isLoggedIn } from '../../stores/auth.uts'
+import { RequestFailure } from '../../services/http.uts'
+
+const wide = isWideScreen()
+const scope = ref(getCurrentScope())
+const folderId = ref<number | null>(getCurrentFolderId())
+const folders = ref([] as FolderItem[])
+const counts = ref<any>({})
+const query = ref('')
+const items = ref([] as NoteItem[])
+const total = ref(0)
+const page = ref(1)
+const loading = ref(false)
+const errorText = ref('')
+const usingCache = ref(false)
+const selectedId = ref('')
+const isCreating = ref(false)
+const newNoteFolderId = ref<number | null>(null)
+const newSeq = ref(0)
+let searchTimer: any = null
+
+const folderList = computed(() => folders.value as FolderItem[])
+const editorKey = computed(() => isCreating.value ? 'new-' + newSeq.value : selectedId.value)
+
+/** 全部/搜索视图下显示所属文件夹名（回收站与文件夹视图不重复显示）。 */
+const showFolderColumn = computed(() => scope.value === 'all' || query.value.trim().length > 0)
+
+/** 搜索时高亮关键词列表。 */
+const keywords = computed(() => query.value.trim().length > 0 ? query.value.trim().split(/\s+/) : [])
+
+/** 空列表文案随当前分类变化。 */
+const emptyText = computed(() => {
+  if (errorText.value.length > 0) return '加载失败，请点击重试'
+  if (query.value.trim().length > 0) return '没有匹配的笔记'
+  if (scope.value === 'trash') return '回收站是空的'
+  return '还没有笔记，点右下角新建一条吧'
+})
+
+/** 页面首次加载时只注册一次跨页变更监听，避免重复回调。 */
+onLoad(() => {
+  uni.$off('sw-notes-changed', onExternalChange)
+  uni.$on('sw-notes-changed', onExternalChange)
+})
+
+/** 进入页面时先校验登录态，再加载文件夹与列表（多端同步刷新点）。 */
+onShow(() => {
+  if (!isLoggedIn()) {
+    uni.reLaunch({ url: '/pages/login/index' })
+    return
+  }
+  loadAll()
+})
+
+onUnmounted(() => {
+  uni.$off('sw-notes-changed', onExternalChange)
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer)
+  }
+})
+
+/** 其他页面修改笔记后刷新当前列表。 */
+function onExternalChange(): void {
+  loadAll()
+}
+
+/** 统一刷新文件夹、系统项计数与笔记列表。 */
+function loadAll(): Promise<void> {
+  loadFolders()
+  loadSystemCounts()
+  return loadNotes(true)
+}
+
+/** 加载自定义文件夹列表。 */
+function loadFolders(): void {
+  listFolders().then((list: FolderItem[]) => {
+    folders.value = list
+  }, (err: any) => {
+    showError(err)
+  })
+}
+
+/** 通过 5 个轻量列表请求取得系统项的笔记总数，避免新增后端接口。 */
+function loadSystemCounts(): void {
+  const views = ['all', 'pinned', 'favorite', 'uncategorized', 'trash']
+  const next: any = {}
+  for (let i = 0; i < views.length; i++) {
+    listNotes(views[i], null, '', 1, 1).then((result: NotePage) => {
+      next[views[i]] = result.total
+      counts.value = next
+    }).catch(() => {})
+  }
+}
+
+/**
+ * 加载笔记列表；失败时退回本地缓存供断网查看。
+ *
+ * @param reset 是否从第 1 页重新加载
+ */
+function loadNotes(reset: boolean): Promise<void> {
+  if (loading.value) {
+    return Promise.resolve()
+  }
+  if (reset) {
+    page.value = 1
+    items.value = []
+    total.value = 0
+  }
+  loading.value = true
+  errorText.value = ''
+  return listNotes(scope.value, folderId.value, query.value, page.value, 50).then((result: NotePage) => {
+    loading.value = false
+    usingCache.value = false
+    if (reset) {
+      items.value = result.items
+    } else {
+      items.value = items.value.concat(result.items)
+    }
+    total.value = result.total
+    uni.setStorageSync(cacheKey(), JSON.stringify(result))
+    refreshSystemCount()
+  }, (err: any) => {
+    loading.value = false
+    errorText.value = (err as RequestFailure).message || '加载失败'
+    const cached = uni.getStorageSync(cacheKey())
+    if (typeof cached === 'string' && cached.length > 0) {
+      try {
+        const parsed = JSON.parse(cached) as NotePage
+        items.value = parsed.items
+        total.value = parsed.total
+        usingCache.value = true
+      } catch (e) {
+        items.value = []
+      }
+    }
+  })
+}
+
+/** 当前视图的缓存键。 */
+function cacheKey(): string {
+  return 'sw_cached_list_' + scope.value + '_' + (folderId.value === null ? 'none' : folderId.value)
+}
+
+/** 刷新当前视图对应的系统计数，保持下拉框数字同步。 */
+function refreshSystemCount(): void {
+  const views = ['all', 'pinned', 'favorite', 'uncategorized', 'trash']
+  if (views.indexOf(scope.value) >= 0) {
+    const next = counts.value
+    next[scope.value] = total.value
+    counts.value = next
+  }
+}
+
+/** 显示错误提示。 */
+function showError(err: any): void {
+  errorText.value = typeof err === 'string' ? err : (err as RequestFailure).message || '操作失败'
+}
+
+/** 重试加载。 */
+function retry(): void {
+  loadAll()
+}
+
+/** 下拉刷新（多端同步的主要入口）。 */
+onPullDownRefresh(() => {
+  loadAll().then(() => {
+    uni.stopPullDownRefresh()
+  })
+})
+
+/** 触底加载下一页（窄屏页面滚动）。 */
+onReachBottom(() => {
+  onLoadMore()
+})
+
+/** 加载下一页；宽屏 scroll-view 也调用本函数。 */
+function onLoadMore(): void {
+  if (loading.value || items.value.length >= total.value) {
+    return
+  }
+  page.value += 1
+  loadNotes(false)
+}
+
+/** 手动刷新。 */
+function onRefresh(): void {
+  loadAll()
+}
+
+/**
+ * 选择分类；回收站视图清空宽屏右列的编辑区。
+ *
+ * @param nextScope 视图标识
+ * @param nextFolderId 自定义文件夹 ID
+ */
+function onSelectCategory(nextScope: string, nextFolderId: number | null): void {
+  scope.value = nextScope
+  folderId.value = nextFolderId
+  query.value = ''
+  setCurrentCategory(nextScope, nextFolderId)
+  if (nextScope === 'trash') {
+    selectedId.value = ''
+    isCreating.value = false
+  }
+  loadNotes(true)
+}
+
+/** 文件夹增删改后刷新下拉框与列表。 */
+function onFoldersChanged(): void {
+  loadAll()
+}
+
+/** 搜索输入防抖 300ms。 */
+function onSearchInput(): void {
+  if (searchTimer !== null) {
+    clearTimeout(searchTimer)
+  }
+  searchTimer = setTimeout(() => {
+    loadNotes(true)
+  }, 300)
+}
+
+/** 新建笔记默认归属：自定义文件夹进该文件夹，其余进未分类；回收站不显示新建。 */
+function onNewNote(): void {
+  if (scope.value === 'trash') {
+    return
+  }
+  const targetFolder = scope.value === 'folder' ? folderId.value : null
+  if (wide) {
+    newNoteFolderId.value = targetFolder
+    selectedId.value = ''
+    isCreating.value = true
+    newSeq.value += 1
+    return
+  }
+  const param = targetFolder === null ? '' : '?folderId=' + targetFolder
+  uni.navigateTo({ url: '/pages/editor/index' + param })
+}
+
+/**
+ * 打开笔记；窄屏进入全屏编辑页，宽屏在右列嵌入编辑器。
+ *
+ * @param item 列表项
+ */
+function onOpenItem(item: NoteItem): void {
+  if (wide) {
+    isCreating.value = false
+    selectedId.value = item.id
+    return
+  }
+  uni.navigateTo({ url: '/pages/editor/index?noteId=' + item.id })
+}
+
+/**
+ * 切换置顶。
+ *
+ * @param item 列表项
+ */
+function onTogglePin(item: NoteItem): void {
+  setPinned(item.id, !item.pinned).then(() => {
+    loadNotes(true)
+    loadSystemCounts()
+  }, showError)
+}
+
+/**
+ * 切换收藏。
+ *
+ * @param item 列表项
+ */
+function onToggleFavorite(item: NoteItem): void {
+  setFavorite(item.id, !item.favorite).then(() => {
+    loadNotes(true)
+    loadSystemCounts()
+  }, showError)
+}
+
+/**
+ * 删除进回收站（二次确认）。
+ *
+ * @param id 笔记 ID
+ */
+function onDelete(id: string): void {
+  uni.showModal({
+    title: '删除笔记',
+    content: '删除后进入回收站，可随时恢复。确认删除？',
+    success: (res) => {
+      if (res.confirm) {
+        softDeleteNote(id).then(() => {
+          if (selectedId.value === id) selectedId.value = ''
+          loadAll()
+        }, showError)
+      }
+    }
+  })
+}
+
+/**
+ * 从回收站恢复笔记。
+ *
+ * @param id 笔记 ID
+ */
+function onRestore(id: string): void {
+  restoreNote(id).then(() => {
+    loadAll()
+  }, showError)
+}
+
+/**
+ * 彻底删除笔记并连带删图（二次确认）。
+ *
+ * @param id 笔记 ID
+ */
+function onPermanentDelete(id: string): void {
+  uni.showModal({
+    title: '彻底删除',
+    content: '彻底删除后笔记与图片都将无法恢复，确认继续？',
+    success: (res) => {
+      if (res.confirm) {
+        permanentDeleteNote(id).then(() => {
+          loadAll()
+        }, showError)
+      }
+    }
+  })
+}
+
+/** 清空回收站（二次确认）。 */
+function onEmptyTrash(): void {
+  uni.showModal({
+    title: '清空回收站',
+    content: '回收站内所有笔记与图片都会被彻底删除且不可恢复，确认清空？',
+    success: (res) => {
+      if (res.confirm) {
+        emptyTrash().then(() => {
+          loadAll()
+        }, showError)
+      }
+    }
+  })
+}
+
+/** 编辑器的保存/删除/恢复事件统一刷新列表。 */
+function onEditorSaved(): void {
+  loadAll()
+}
+
+/** 宽屏编辑器删除后清空右列。 */
+function onEditorDeleted(): void {
+  selectedId.value = ''
+  isCreating.value = false
+  loadAll()
+}
+
+/** 宽屏编辑器恢复后刷新列表。 */
+function onEditorRestored(): void {
+  loadAll()
+}
+
+/** 打开设置页。 */
+function onOpenSettings(): void {
+  uni.navigateTo({ url: '/pages/settings/index' })
+}
+</script>
+
+<style>
+.notes {
+  min-height: 100%;
+  background-color: #f7f7f7;
+  padding: 12px;
+}
+
+.notes--wide {
+  flex-direction: row;
+  padding: 0;
+  height: 100%;
+}
+
+.notes__left {
+  flex: 1;
+  padding: 12px;
+  min-width: 320px;
+}
+
+.notes--wide .notes__left {
+  max-width: 420px;
+  border-right-width: 1px;
+  border-right-color: #e5e7eb;
+  border-right-style: solid;
+  height: 100%;
+  flex-direction: column;
+}
+
+.notes__top {
+  margin-bottom: 10px;
+}
+
+.notes__search {
+  background-color: #ffffff;
+  border-width: 1px;
+  border-color: #e5e7eb;
+  border-style: solid;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 14px;
+  height: 40px;
+  margin-top: 8px;
+}
+
+.notes__top-actions {
+  flex-direction: row;
+  margin-top: 8px;
+}
+
+.notes__link {
+  font-size: 12px;
+  color: #2563eb;
+  margin-right: 14px;
+}
+
+.notes__link--danger {
+  color: #b91c1c;
+}
+
+.notes__notice {
+  font-size: 12px;
+  color: #b45309;
+  margin-bottom: 8px;
+}
+
+.notes__error {
+  font-size: 12px;
+  color: #b91c1c;
+  margin-bottom: 8px;
+}
+
+.notes__list {
+  flex: 1;
+}
+
+.notes__empty-list {
+  font-size: 13px;
+  color: #9ca3af;
+  text-align: center;
+  padding: 24px 0;
+}
+
+.notes__fab {
+  position: fixed;
+  right: 20px;
+  bottom: 28px;
+  width: 52px;
+  height: 52px;
+  border-radius: 26px;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 28px;
+  text-align: center;
+  line-height: 52px;
+}
+
+.notes__right {
+  flex: 1;
+  height: 100%;
+}
+
+.notes__empty-editor {
+  height: 100%;
+  justify-content: center;
+  align-items: center;
+  font-size: 14px;
+  color: #9ca3af;
+}
+</style>

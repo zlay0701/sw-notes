@@ -1,4 +1,4 @@
-package com.swnotes.controller;
+package com.zlay.sw.notes.controller;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

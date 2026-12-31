@@ -1,0 +1,228 @@
+<!--
+  本文件负责设置页：查看账号、微信账号补设用户名密码、配置自托管服务器地址、退出登录。
+  小程序因合法域名限制不提供服务器地址配置入口。
+-->
+<template>
+  <view class="settings">
+    <view class="settings__section">
+      <text class="settings__heading">账号信息</text>
+      <text class="settings__row">用户 ID：{{ meInfo.id }}</text>
+      <text class="settings__row">用户名：{{ meInfo.username ? meInfo.username : '未设置' }}</text>
+      <text class="settings__row">已绑定微信：{{ meInfo.hasWechat ? '是' : '否' }}</text>
+      <text class="settings__row">已设置密码：{{ meInfo.hasPassword ? '是' : '否' }}</text>
+    </view>
+
+    <view v-if="meInfo.hasWechat && !meInfo.hasPassword" class="settings__section">
+      <text class="settings__heading">补设账号密码</text>
+      <text class="settings__hint">补设后可在桌面 / Web 用同一账号登录</text>
+      <input class="settings__input" v-model="newUsername" placeholder="用户名（3-64 位）" />
+      <input class="settings__input" v-model="newPassword" placeholder="密码（至少 8 位）" password="true" />
+      <input class="settings__input" v-model="confirmPassword" placeholder="再次输入密码" password="true" />
+      <button class="settings__primary" @click="onSetPassword">保存账号密码</button>
+    </view>
+
+    <!-- #ifndef MP-WEIXIN -->
+    <view class="settings__section">
+      <text class="settings__heading">服务器地址</text>
+      <text class="settings__hint">自托管时填写后端地址；真机调试请用电脑局域网 IP</text>
+      <input class="settings__input" v-model="serverUrl" placeholder="http://192.168.1.10:8080" />
+      <view class="settings__button-row">
+        <button class="settings__primary" @click="onSaveServerUrl">保存地址</button>
+        <button class="settings__secondary" @click="onResetServerUrl">恢复默认</button>
+      </view>
+    </view>
+    <!-- #endif -->
+
+    <text v-if="message.length > 0" :class="messageClass">{{ message }}</text>
+
+    <view class="settings__section">
+      <button class="settings__danger" @click="onLogout">退出登录</button>
+    </view>
+  </view>
+</template>
+
+<script setup>
+import { ref, computed, onShow } from 'vue'
+import { APP_CONFIG, getCurrentApiBaseUrl, setCurrentApiBaseUrl } from '../../services/config.uts'
+import { getMe, setPassword, logout } from '../../services/auth.uts'
+import { AuthMe } from '../../services/auth.uts'
+import { RequestFailure } from '../../services/http.uts'
+import { isLoggedIn } from '../../stores/auth.uts'
+
+const emptyMe: AuthMe = { id: 0, username: null, hasWechat: false, hasPassword: false }
+const meInfo = ref<AuthMe>(emptyMe)
+const newUsername = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
+const serverUrl = ref(getCurrentApiBaseUrl())
+const message = ref('')
+const messageOk = ref(false)
+
+const messageClass = computed(() =>
+  messageOk.value ? 'settings__message settings__message--ok' : 'settings__message settings__message--fail'
+)
+
+/** 进入设置页时刷新账号信息与当前服务器地址。 */
+onShow(() => {
+  if (!isLoggedIn()) {
+    uni.reLaunch({ url: '/pages/login/index' })
+    return
+  }
+  serverUrl.value = getCurrentApiBaseUrl()
+  getMe().then((info: AuthMe) => {
+    meInfo.value = info
+  }, (err: any) => {
+    showMessage((err as RequestFailure).message, false)
+  })
+})
+
+/**
+ * 在页面显示提示。
+ *
+ * @param text 提示文本
+ * @param ok 是否为成功提示
+ */
+function showMessage(text: string, ok: boolean): void {
+  message.value = text
+  messageOk.value = ok
+}
+
+/** 微信账号补设用户名与密码。 */
+function onSetPassword(): void {
+  if (newUsername.value.trim().length < 3 || newPassword.value.length < 8) {
+    showMessage('用户名至少 3 位，密码至少 8 位', false)
+    return
+  }
+  if (newPassword.value !== confirmPassword.value) {
+    showMessage('两次输入的密码不一致', false)
+    return
+  }
+  setPassword(newUsername.value.trim(), newPassword.value).then((info: AuthMe) => {
+    meInfo.value = info
+    newPassword.value = ''
+    confirmPassword.value = ''
+    showMessage('设置成功，现在可在桌面 / Web 登录', true)
+  }, (err: any) => {
+    showMessage((err as RequestFailure).message, false)
+  })
+}
+
+// #ifndef MP-WEIXIN
+/** 保存自托管服务器地址并回到登录页重新登录。 */
+function onSaveServerUrl(): void {
+  const trimmed = serverUrl.value.trim().replace(/\/+$/, '')
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    showMessage('地址须以 http:// 或 https:// 开头', false)
+    return
+  }
+  setCurrentApiBaseUrl(trimmed)
+  logout().then(() => {
+    uni.reLaunch({ url: '/pages/login/index' })
+  })
+}
+
+/** 恢复默认服务器地址并退出登录。 */
+function onResetServerUrl(): void {
+  setCurrentApiBaseUrl('')
+  serverUrl.value = APP_CONFIG.apiBaseUrlDev
+  logout().then(() => {
+    uni.reLaunch({ url: '/pages/login/index' })
+  })
+}
+// #endif
+
+/** 退出登录并回到登录页。 */
+function onLogout(): void {
+  logout().then(() => {
+    uni.reLaunch({ url: '/pages/login/index' })
+  })
+}
+</script>
+
+<style>
+.settings {
+  padding: 12px;
+  max-width: 560px;
+  margin: 0 auto;
+}
+
+.settings__section {
+  background-color: #ffffff;
+  border-radius: 8px;
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.settings__heading {
+  font-size: 16px;
+  font-weight: 700;
+  color: #111827;
+  margin-bottom: 10px;
+}
+
+.settings__row {
+  font-size: 13px;
+  color: #374151;
+  line-height: 2;
+}
+
+.settings__hint {
+  font-size: 12px;
+  color: #6b7280;
+  margin-bottom: 10px;
+}
+
+.settings__input {
+  background-color: #f9fafb;
+  border-width: 1px;
+  border-color: #e5e7eb;
+  border-style: solid;
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 14px;
+  height: 40px;
+  margin-bottom: 8px;
+}
+
+.settings__button-row {
+  flex-direction: row;
+}
+
+.settings__primary {
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 14px;
+  border-radius: 6px;
+  flex: 1;
+}
+
+.settings__secondary {
+  background-color: #f3f4f6;
+  color: #374151;
+  font-size: 14px;
+  border-radius: 6px;
+  flex: 1;
+  margin-left: 8px;
+}
+
+.settings__danger {
+  background-color: #fee2e2;
+  color: #b91c1c;
+  font-size: 14px;
+  border-radius: 6px;
+}
+
+.settings__message {
+  font-size: 13px;
+  margin-bottom: 10px;
+  padding: 0 4px;
+}
+
+.settings__message--ok {
+  color: #15803d;
+}
+
+.settings__message--fail {
+  color: #b91c1c;
+}
+</style>

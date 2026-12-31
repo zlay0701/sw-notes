@@ -1,0 +1,61 @@
+<!-- 本文件负责窄屏全屏编辑页：读取列表页传入的 noteId / folderId，复用 NoteEditor 组件。 -->
+<template>
+  <view class="editor-page">
+    <NoteEditor :note-id="noteId" :initial-folder-id="initialFolderId" :folders="folders"
+                :wide="false" @saved="onSaved" @deleted="onDeleted"
+                @restored="onRestored" @back="onBack" />
+  </view>
+</template>
+
+<script setup>
+import { ref } from 'vue'
+import NoteEditor from '../../components/NoteEditor.uvue'
+import { listFolders, FolderItem } from '../../services/folders.uts'
+import { isLoggedIn } from '../../stores/auth.uts'
+
+const noteId = ref('')
+const initialFolderId = ref<number | null>(null)
+const folders = ref([] as FolderItem[])
+
+/** 读取页面参数并加载文件夹列表供工具栏选择。 */
+onLoad((options: any) => {
+  if (!isLoggedIn()) {
+    uni.reLaunch({ url: '/pages/login/index' })
+    return
+  }
+  noteId.value = options && options.noteId ? String(options.noteId) : ''
+  const rawFolderId = options && options.folderId ? Number(options.folderId) : NaN
+  initialFolderId.value = isNaN(rawFolderId) || rawFolderId <= 0 ? null : rawFolderId
+  listFolders().then((list: FolderItem[]) => {
+    folders.value = list
+  }).catch(() => {})
+})
+
+/** 返回列表页。 */
+function onBack(): void {
+  uni.navigateBack()
+}
+
+/** 通知列表页刷新。 */
+function onSaved(): void {
+  uni.$emit('sw-notes-changed')
+}
+
+/** 删除后通知列表页并自动返回。 */
+function onDeleted(): void {
+  uni.$emit('sw-notes-changed')
+  uni.navigateBack()
+}
+
+/** 恢复后通知列表页刷新。 */
+function onRestored(): void {
+  uni.$emit('sw-notes-changed')
+}
+</script>
+
+<style>
+.editor-page {
+  height: 100%;
+  background-color: #ffffff;
+}
+</style>

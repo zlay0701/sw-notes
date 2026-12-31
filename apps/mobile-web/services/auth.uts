@@ -1,0 +1,90 @@
+// 本文件负责账号相关接口调用，并在登录成功后持久化令牌对。
+// 安全约束：密码与 token 只走 HTTPS 请求体与本地存储，不打印日志。
+import { getRequest, postRequest } from './http.uts'
+import { saveTokenPair, getRefreshToken, clearTokens } from '../stores/auth.uts'
+
+export interface TokenPair {
+  accessToken: string
+  refreshToken: string
+  tokenType: string
+}
+
+export interface AuthMe {
+  id: number
+  username: string | null
+  hasWechat: boolean
+  hasPassword: boolean
+}
+
+/** 保存登录响应中的令牌对。 */
+function rememberTokens(data: any): TokenPair {
+  const pair: TokenPair = {
+    accessToken: data.accessToken,
+    refreshToken: data.refreshToken,
+    tokenType: data.tokenType
+  }
+  saveTokenPair(pair.accessToken, pair.refreshToken)
+  return pair
+}
+
+/**
+ * 用户名密码注册。
+ *
+ * @param username 3-64 位用户名
+ * @param password 至少 8 位密码
+ * @returns 令牌对
+ */
+export function register(username: string, password: string): Promise<TokenPair> {
+  return postRequest('/api/auth/register', { username: username, password: password })
+    .then((data: any) => rememberTokens(data))
+}
+
+/**
+ * 用户名密码登录。
+ *
+ * @param username 用户名
+ * @param password 密码
+ * @returns 令牌对
+ */
+export function login(username: string, password: string): Promise<TokenPair> {
+  return postRequest('/api/auth/login', { username: username, password: password })
+    .then((data: any) => rememberTokens(data))
+}
+
+/**
+ * 微信小程序 code 登录（新用户自动建号）。
+ *
+ * @param code uni.login 返回的临时登录凭证
+ * @returns 令牌对
+ */
+export function wechatLogin(code: string): Promise<TokenPair> {
+  return postRequest('/api/auth/wechat', { code: code })
+    .then((data: any) => rememberTokens(data))
+}
+
+/** 退出登录：通知后端作废旧 refresh token，并清除本地令牌（网络失败也清本地）。 */
+export function logout(): Promise<void> {
+  const refreshToken = getRefreshToken()
+  const call = refreshToken.length > 0
+    ? postRequest('/api/auth/logout', { refreshToken: refreshToken })
+    : Promise.resolve(null)
+  return call.catch(() => null).then(() => {
+    clearTokens()
+  })
+}
+
+/** 获取当前账号信息。 */
+export function getMe(): Promise<AuthMe> {
+  return getRequest('/api/auth/me')
+}
+
+/**
+ * 微信首登用户补设用户名与密码。
+ *
+ * @param username 新用户名
+ * @param password 新密码
+ * @returns 更新后的账号信息
+ */
+export function setPassword(username: string, password: string): Promise<AuthMe> {
+  return postRequest('/api/auth/set-password', { username: username, password: password })
+}

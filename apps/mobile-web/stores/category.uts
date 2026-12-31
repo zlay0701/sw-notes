@@ -1,0 +1,35 @@
+// 本文件负责记住当前选中的分类视图，刷新页面后保持原视图。
+// scope: all | pinned | favorite | uncategorized | trash | folder
+
+const SCOPE_KEY = 'sw_current_scope'
+const FOLDER_ID_KEY = 'sw_current_folder_id'
+
+/** 读取当前分类视图，默认 all。 */
+export function getCurrentScope(): string {
+  const value = uni.getStorageSync(SCOPE_KEY)
+  return typeof value === 'string' && value.length > 0 ? value : 'all'
+}
+
+/** 读取当前自定义文件夹 ID；非 folder 视图返回 null。 */
+export function getCurrentFolderId(): number | null {
+  if (getCurrentScope() !== 'folder') {
+    return null
+  }
+  const value = uni.getStorageSync(FOLDER_ID_KEY)
+  return typeof value === 'number' ? value : null
+}
+
+/**
+ * 保存当前分类视图。
+ *
+ * @param scope 视图标识
+ * @param folderId scope=folder 时的文件夹 ID
+ */
+export function setCurrentCategory(scope: string, folderId: number | null): void {
+  uni.setStorageSync(SCOPE_KEY, scope)
+  if (folderId !== null) {
+    uni.setStorageSync(FOLDER_ID_KEY, folderId)
+  } else {
+    uni.removeStorageSync(FOLDER_ID_KEY)
+  }
+}

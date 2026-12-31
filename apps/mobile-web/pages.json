@@ -1,9 +1,34 @@
 {
   "pages": [
     {
-      "path": "pages/index/index",
+      "path": "pages/login/index",
       "style": {
-        "navigationBarTitleText": "sw-notes M0 验证"
+        "navigationBarTitleText": "登录"
+      }
+    },
+    {
+      "path": "pages/notes/index",
+      "style": {
+        "navigationBarTitleText": "笔记",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
+      "path": "pages/editor/index",
+      "style": {
+        "navigationBarTitleText": "编辑"
+      }
+    },
+    {
+      "path": "pages/settings/index",
+      "style": {
+        "navigationBarTitleText": "设置"
+      }
+    },
+    {
+      "path": "pages/m0-sample/index",
+      "style": {
+        "navigationBarTitleText": "M0 渲染验证样例"
       }
     }
   ],
