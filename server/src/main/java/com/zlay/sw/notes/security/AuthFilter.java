@@ -2,6 +2,7 @@ package com.zlay.sw.notes.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.zlay.sw.notes.dto.ApiError;
+import com.zlay.sw.notes.exception.ApiException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
