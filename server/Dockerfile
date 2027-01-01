@@ -9,7 +9,10 @@ RUN mvn -q package -DskipTests
 # ---- 运行阶段：非 root、带健康检查 ----
 FROM eclipse-temurin:21-jre-alpine
 WORKDIR /app
-RUN addgroup -S app && adduser -S app -G app
+# 预建本地图片目录并交给 app 用户：命名卷首次挂载会继承该目录属主，否则非 root 进程无法写入导致上传 500
+RUN addgroup -S app && adduser -S app -G app \
+    && mkdir -p /data/uploads \
+    && chown -R app:app /data
 COPY --from=build /build/target/*.jar app.jar
 USER app
 EXPOSE 8080
