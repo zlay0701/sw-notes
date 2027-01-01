@@ -2,12 +2,13 @@ package com.zlay.sw.notes;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration;
 
 /**
  * 后端服务启动入口。
- * M0 阶段仅提供健康检查；M1 将在此包下逐步补齐 controller / service / repository / security / storage。
+ * 排除默认内存用户自动配置：认证全部走 JWT 过滤器，避免启动日志打印随机密码。
  */
-@SpringBootApplication
+@SpringBootApplication(exclude = UserDetailsServiceAutoConfiguration.class)
 public class SwNotesApplication {
 
     /**

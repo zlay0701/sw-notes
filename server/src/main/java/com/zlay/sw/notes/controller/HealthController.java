@@ -23,7 +23,7 @@ public class HealthController {
      *
      * @param appVersion 版本号字符串
      */
-    public HealthController(@Value("${app.version:0.1.0-m0}") String appVersion) {
+    public HealthController(@Value("${app.version:0.1.0-m1}") String appVersion) {
         this.appVersion = appVersion;
     }
 

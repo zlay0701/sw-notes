@@ -121,7 +121,8 @@ public class LocalStorageService implements StorageService {
 
     /** 阻止 ../ 等路径穿越，确保最终路径位于配置的本地存储目录内。 */
     private Path resolveSafePath(String storageKey) {
-        if (storageKey == null || !storageKey.matches("[A-Za-z0-9/_-]+") || storageKey.contains("..")) {
+        // storageKey 形如 users/{userId}/{yyyy}/{MM}/{uuid}.{ext}，允许点号但禁止连续的 ..
+        if (storageKey == null || !storageKey.matches("[A-Za-z0-9/_.-]+") || storageKey.contains("..")) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "附件路径不合法");
         }
         Path target = root.resolve(storageKey).normalize();
