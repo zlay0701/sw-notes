@@ -41,17 +41,17 @@ public class LocalAttachmentController {
      *
      * @param userId 签名中绑定的用户 ID
      * @param key 对象路径
-     * @param expiresAt 过期时间（Unix 秒）
-     * @param signature HMAC 签名
+     * @param exp 过期时间（Unix 秒），参数名须与签名 URL 中的 exp 一致
+     * @param sig HMAC 签名，参数名须与签名 URL 中的 sig 一致
      * @return 图片字节与 MIME 类型
      */
     @GetMapping
     public ResponseEntity<byte[]> download(@RequestParam long userId, @RequestParam String key,
-                                           @RequestParam long expiresAt, @RequestParam String signature) {
+                                           @RequestParam long exp, @RequestParam String sig) {
         if (!(storageService instanceof LocalStorageService localStorage)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "本地存储未启用");
         }
-        if (!localStorage.verifySignature(userId, key, expiresAt, signature)) {
+        if (!localStorage.verifySignature(userId, key, exp, sig)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "图片链接无效或已过期");
         }
         AttachmentEntity attachment = attachmentRepository.findByStorageKeyAndUserId(key, userId)
