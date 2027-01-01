@@ -135,7 +135,8 @@ public class AuthService {
             .retrieve()
             .body(String.class);
 
-        String openid = "";
+        // 只在 try 中赋值一次，保证 effectively final，供下方 orElseGet lambda 捕获
+        String openid;
         try {
             JsonNode json = objectMapper.readTree(body == null ? "{}" : body);
             if (json.hasNonNull("errcode") && json.get("errcode").asInt() != 0) {
