@@ -6,6 +6,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.UUID;
 
 /**
@@ -145,7 +146,7 @@ public class NoteEntity {
     /** 插入前补齐创建与修改时间，避免覆盖数据库默认值写入 null。 */
     @PrePersist
     void onCreate() {
-        Instant now = Instant.now();
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
         if (createdAt == null) {
             createdAt = now;
         }

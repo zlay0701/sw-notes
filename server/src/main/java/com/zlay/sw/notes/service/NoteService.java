@@ -13,6 +13,7 @@ import com.zlay.sw.notes.repository.NoteRepository;
 import com.zlay.sw.notes.repository.NoteSearchDao;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -160,7 +161,8 @@ public class NoteService {
         note.setTitle(NoteTextHelper.extractTitle(content));
         note.setFolderId(request.folderId());
         note.setVersion(note.getVersion() + 1);
-        note.setUpdatedAt(Instant.now());
+        // 截断到毫秒：PostgreSQL timestamptz 为微秒精度，避免保存响应与后续读取值出现亚毫秒差异
+        note.setUpdatedAt(Instant.now().truncatedTo(ChronoUnit.MILLIS));
         noteRepository.save(note);
         return toDetail(note);
     }
@@ -201,7 +203,7 @@ public class NoteService {
      */
     @Transactional
     public void softDelete(long userId, UUID id) {
-        if (noteRepository.softDelete(id, userId, Instant.now()) == 0) {
+        if (noteRepository.softDelete(id, userId, Instant.now().truncatedTo(ChronoUnit.MILLIS)) == 0) {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "笔记不存在");
         }
     }
@@ -215,7 +217,7 @@ public class NoteService {
      */
     @Transactional
     public NoteDetailResponse restore(long userId, UUID id) {
-        if (noteRepository.restore(id, userId, Instant.now()) == 0) {
+        if (noteRepository.restore(id, userId, Instant.now().truncatedTo(ChronoUnit.MILLIS)) == 0) {
             throw new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "回收站内没有该笔记");
         }
         return get(userId, id);
