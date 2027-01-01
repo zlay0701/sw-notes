@@ -26,7 +26,7 @@ public interface FolderRepository extends JpaRepository<FolderEntity, Long> {
      *
      * @return 实际删除的行数
      */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from FolderEntity f where f.userId = :userId and f.id = :id")
     int deleteByUserIdAndId(@Param("userId") Long userId, @Param("id") Long id);
 }

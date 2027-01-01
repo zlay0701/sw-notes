@@ -26,12 +26,12 @@ public interface AttachmentRepository extends JpaRepository<AttachmentEntity, UU
     Optional<AttachmentEntity> findByStorageKeyAndUserId(String storageKey, Long userId);
 
     /** 删除单条附件记录。 */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from AttachmentEntity a where a.id = :id and a.userId = :userId")
     int deleteByIdAndUserId(@Param("id") UUID id, @Param("userId") Long userId);
 
     /** 删除指定笔记的全部附件记录。 */
-    @Modifying
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("delete from AttachmentEntity a where a.noteId = :noteId and a.userId = :userId")
     int deleteByNoteIdAndUserId(@Param("noteId") UUID noteId, @Param("userId") Long userId);
 }
