@@ -79,8 +79,6 @@ public final class NoteTextHelper {
             .replaceAll("^\\s*#{1,6}\\s+", "")
             .replaceAll("^\\s*>\\s?", "")
             .replaceAll("^\\s*([-*+]|\\d+\\.)\\s+", "")
-            .replace("[", "")
-            .replace("]", "")
             .replace("**", "")
             .replace("__", "")
             .replace("*", "")

@@ -13,6 +13,7 @@ import com.zlay.sw.notes.dto.PagedResponse;
 import com.zlay.sw.notes.exception.ApiException;
 import com.zlay.sw.notes.repository.UserRepository;
 import com.zlay.sw.notes.domain.UserEntity;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -32,7 +33,7 @@ import org.springframework.transaction.annotation.Transactional;
 class NoteServiceIntegrationTest {
 
     @Autowired
-    private UserServiceForTest testUserService;
+    private UserRepository userRepository;
 
     @Autowired
     private FolderService folderService;
@@ -45,7 +46,10 @@ class NoteServiceIntegrationTest {
     /** 每个测试创建一个独立用户，避免数据互相干扰。 */
     @BeforeEach
     void setUp() {
-        userId = testUserService.createTestUser();
+        UserEntity user = new UserEntity();
+        user.setUsername("test-" + UUID.randomUUID());
+        user.setPasswordHash("test-only-hash");
+        userId = userRepository.save(user).getId();
     }
 
     @Test
