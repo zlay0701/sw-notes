@@ -56,7 +56,9 @@
 </template>
 
 <script setup>
-import { ref, computed, onLoad, onShow, onPullDownRefresh, onReachBottom, onUnmounted } from 'vue'
+// 页面生命周期由 uni-app x 编译器自动注入；Web 蒸汽模式的 vue 运行时不导出 onLoad/onShow 等钩子，
+// 若从 'vue' 导入会导致页面模块加载失败。
+import { ref, computed, onUnmounted } from 'vue'
 import CategoryDropdown from '../../components/CategoryDropdown.uvue'
 import NoteListItem from '../../components/NoteListItem.uvue'
 import NoteEditor from '../../components/NoteEditor.uvue'

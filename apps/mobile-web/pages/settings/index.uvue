@@ -42,7 +42,8 @@
 </template>
 
 <script setup>
-import { ref, computed, onShow } from 'vue'
+// onShow 由 uni-app x 编译器自动注入，不能从 'vue' 导入（Web 蒸汽模式 vue 运行时无此导出）。
+import { ref, computed } from 'vue'
 import { APP_CONFIG, getCurrentApiBaseUrl, setCurrentApiBaseUrl } from '../../services/config.uts'
 import { getMe, setPassword, logout } from '../../services/auth.uts'
 import { AuthMe } from '../../services/auth.uts'
