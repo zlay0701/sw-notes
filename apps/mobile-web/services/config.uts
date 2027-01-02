@@ -43,6 +43,14 @@ export function getCurrentApiBaseUrl(): string {
   if (typeof saved === 'string' && saved.length > 0) {
     return saved.replace(/\/+$/, '')
   }
+  // #ifdef H5
+  // Web 端从局域网访问时，默认后端应与页面同主机；
+  // 若直接返回 127.0.0.1，浏览器会去连自己电脑的 8080 而不是虚拟机的后端。
+  const host = window.location.hostname
+  if (host.length > 0) {
+    return 'http://' + host + ':8080'
+  }
+  // #endif
   return APP_CONFIG.apiBaseUrlDev
 }
 
