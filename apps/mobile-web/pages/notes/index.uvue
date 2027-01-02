@@ -12,6 +12,8 @@
                @input="onSearchInput" />
         <view class="notes__top-actions">
           <text v-if="scope === 'trash'" class="notes__link notes__link--danger" @click="onEmptyTrash">清空回收站</text>
+          <!-- 宽屏隐藏了右下角浮动 + 按钮，这里补一个显眼的新建入口 -->
+          <text v-if="wide && scope !== 'trash'" class="notes__link" @click="onNewNote">新建</text>
           <text class="notes__link" @click="onRefresh">刷新</text>
           <text class="notes__link" @click="onOpenSettings">设置</text>
         </view>
@@ -50,7 +52,10 @@
                   :note-id="selectedId" :initial-folder-id="newNoteFolderId"
                   :folders="folders" :wide="true"
                   @saved="onEditorSaved" @deleted="onEditorDeleted" @restored="onEditorRestored" />
-      <view v-else class="notes__empty-editor">选择一篇笔记开始阅读或编辑</view>
+      <view v-else class="notes__empty-editor">
+        <text class="notes__empty-editor-text">选择一篇笔记开始阅读或编辑</text>
+        <view v-if="scope !== 'trash'" class="notes__empty-editor-btn" @click="onNewNote">新建笔记</view>
+      </view>
     </view>
   </view>
 </template>
@@ -536,7 +541,19 @@ function onOpenSettings(): void {
   height: 100%;
   justify-content: center;
   align-items: center;
+}
+
+.notes__empty-editor-text {
   font-size: 14px;
   color: #9ca3af;
+}
+
+.notes__empty-editor-btn {
+  margin-top: 14px;
+  padding: 10px 24px;
+  border-radius: 8px;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 14px;
 }
 </style>
