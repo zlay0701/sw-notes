@@ -1,4 +1,9 @@
 <!-- 本文件负责应用级全局样式；M0 阶段无全局生命周期逻辑。 -->
+<script setup lang="ts">
+// Vue 单文件组件要求至少包含 <template> 或 <script>；
+// App.uvue 只承载全局样式，因此保留空的组合式脚本块以通过蒸汽模式编译。
+</script>
+
 <style>
 /* 全局默认背景与文字颜色，同时兼容 Web 蒸汽模式的 CSS 变量 */
 :root {
