@@ -29,7 +29,7 @@ export const APP_CONFIG: AppConfig = {
   officialDomain: 'https://api.example.com',
   apiBaseUrlDev: 'http://127.0.0.1:8080',
   apiBaseUrlProd: 'https://api.example.com',
-  version: '0.1.0-m1',
+  version: '0.1.2',
   wideBreakpoint: 900
 }
 

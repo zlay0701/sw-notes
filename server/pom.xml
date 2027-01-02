@@ -17,7 +17,7 @@
 
     <groupId>com.zlay.sw.notes</groupId>
     <artifactId>sw-notes-server</artifactId>
-    <version>0.1.0</version>
+    <version>0.1.2</version>
     <name>sw-notes-server</name>
     <description>sw-notes 后端服务</description>
 

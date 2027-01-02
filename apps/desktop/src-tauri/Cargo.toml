@@ -1,7 +1,7 @@
 # 本文件负责 Tauri 2 桌面壳的 Rust 依赖；按规格书第 8 节，第一版不写业务 Rust。
 [package]
 name = "sw-notes-desktop"
-version = "0.1.0"
+version = "0.1.2"
 description = "sw-notes Windows/macOS/Linux 桌面壳"
 edition = "2021"
 
