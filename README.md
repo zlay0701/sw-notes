@@ -26,13 +26,13 @@ docker-compose.yml 服务端 + PostgreSQL 16 一键部署
 ```bash
 cp .env.example .env   # 填写 POSTGRES_PASSWORD、JWT_SECRET 等真实值
 docker compose up -d --build
-curl http://127.0.0.1:8080/api/health
+curl http://127.0.0.1:5172/api/health
 ```
 
 单独镜像：`docker build -t sw-notes-server ./server`，再 `docker run` 连接外部 PostgreSQL 与 R2。数据库不对外暴露端口；升级时拉新代码重跑 `docker compose up -d --build`，Flyway 自动迁移。
 
 ## 验证
 
-后端启动后执行 `BASE_URL=http://127.0.0.1:8080 python scripts/smoke.py`，覆盖健康检查、注册、文件夹、笔记 CRUD、搜索、乐观锁冲突、插图签名、回收站、refresh 轮换与登出。
+后端启动后执行 `BASE_URL=http://127.0.0.1:5172 python scripts/smoke.py`，覆盖健康检查、注册、文件夹、笔记 CRUD、搜索、乐观锁冲突、插图签名、回收站、refresh 轮换与登出。
 
 > 安全约束：所有密钥仅通过环境变量注入，禁止写入代码或提交进 Git；提交前先扫描敏感信息并采用白名单式 `git add`。

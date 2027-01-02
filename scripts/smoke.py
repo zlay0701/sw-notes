@@ -2,7 +2,7 @@
 """sw-notes 后端冒烟测试：health -> 注册 -> 建文件夹 -> 建笔记 -> 搜索 -> 冲突 -> 插图 -> 回收站 -> 恢复 -> 轮换 -> 登出。
 
 只使用 Python 标准库，可在 Windows / Linux 直接运行。
-用法：BASE_URL=http://127.0.0.1:8080 python scripts/smoke.py
+用法：BASE_URL=http://127.0.0.1:5172 python scripts/smoke.py
 安全约束：不读写 .env，不打印任何 token 或口令；账号与口令均为随机临时值。
 """
 
@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:8080").rstrip("/")
+BASE_URL = os.environ.get("BASE_URL", "http://127.0.0.1:5172").rstrip("/")
 # 1x1 合法 PNG，仅用于验证上传魔数校验与签名换链
 SAMPLE_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=="

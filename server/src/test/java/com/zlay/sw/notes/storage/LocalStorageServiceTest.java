@@ -29,7 +29,7 @@ class LocalStorageServiceTest {
             new AppProperties.Cors("http://localhost:5173"),
             new AppProperties.Jwt("test-only-secret-at-least-32-characters", 3600000L, 2592000000L),
             new AppProperties.Wechat("", ""),
-            new AppProperties.Storage("local", tempDir.toString(), "http://localhost:8080",
+            new AppProperties.Storage("local", tempDir.toString(), "http://localhost:5172",
                 new AppProperties.R2("", "", "", "sw-notes-images")),
             "0 0 3 * * *"
         );
@@ -54,7 +54,7 @@ class LocalStorageServiceTest {
         Map<String, String> params = parseQuery(url);
         long expiresAt = Long.parseLong(params.get("exp"));
 
-        assertTrue(url.startsWith("http://localhost:8080/api/attachments/local?userId=42"));
+        assertTrue(url.startsWith("http://localhost:5172/api/attachments/local?userId=42"));
         assertTrue(service.verifySignature(42L, key, expiresAt, params.get("sig")));
         // 换用户、换路径、过期、篡改签名都必须拒绝，防止越权读取他人图片
         assertFalse(service.verifySignature(43L, key, expiresAt, params.get("sig")));

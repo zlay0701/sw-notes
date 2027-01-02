@@ -15,7 +15,7 @@ RUN addgroup -S app && adduser -S app -G app \
     && chown -R app:app /data
 COPY --from=build /build/target/*.jar app.jar
 USER app
-EXPOSE 8080
+EXPOSE 5172
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
-  CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1
+  CMD wget -qO- http://127.0.0.1:5172/api/health || exit 1
 ENTRYPOINT ["java", "-jar", "app.jar"]

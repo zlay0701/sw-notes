@@ -20,7 +20,7 @@
       <!-- #ifndef MP-WEIXIN -->
       <view class="login__field">
         <text class="login__label">服务器地址</text>
-        <input class="login__input" v-model="serverUrl" placeholder="http://192.168.1.10:8080" />
+        <input class="login__input" v-model="serverUrl" placeholder="http://192.168.1.10:5172" />
         <text class="login__hint">真机调试填电脑局域网 IP；留空恢复默认地址</text>
       </view>
       <!-- #endif -->

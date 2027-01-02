@@ -25,7 +25,7 @@
     <view class="settings__section">
       <text class="settings__heading">服务器地址</text>
       <text class="settings__hint">自托管时填写后端地址；真机调试请用电脑局域网 IP</text>
-      <input class="settings__input" v-model="serverUrl" placeholder="http://192.168.1.10:8080" />
+      <input class="settings__input" v-model="serverUrl" placeholder="http://192.168.1.10:5172" />
       <view class="settings__button-row">
         <button class="settings__primary" @click="onSaveServerUrl">保存地址</button>
         <button class="settings__secondary" @click="onResetServerUrl">恢复默认</button>
