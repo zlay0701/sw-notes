@@ -46,8 +46,12 @@ export function getCurrentApiBaseUrl(): string {
   // #ifdef H5
   // Web 端从局域网访问时，默认后端应与页面同主机；
   // 若直接返回 127.0.0.1，浏览器会去连自己电脑的 8080 而不是虚拟机的后端。
+  // Tauri 桌面壳页面来源是 tauri://localhost（Linux/macOS）或 http://tauri.localhost（Windows），
+  // 不能拿这个主机名拼接口地址；桌面壳默认连本机 8080，需要连远程后端时在登录页改服务器地址。
+  const protocol = window.location.protocol
   const host = window.location.hostname
-  if (host.length > 0) {
+  const isDesktopShell = protocol === 'tauri:' || host === 'tauri.localhost'
+  if (!isDesktopShell && host.length > 0) {
     return 'http://' + host + ':8080'
   }
   // #endif

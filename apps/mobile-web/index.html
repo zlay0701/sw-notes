@@ -8,6 +8,19 @@
   </head>
   <body>
     <div id="app"></div>
-    <script type="module" src="/main.uts?import"></script>
+    <!--
+      发行构建入口必须写成 /main.uts（不能带 ?import）：
+      Vite build 看到 ?import 会把它当静态资源入口，导致不注入 uni 运行时挂载逻辑、业务页面也不会被打包。
+    -->
+    <script type="module" src="/main.uts"></script>
+    <!--
+      开发服务器兜底：Vite dev 只有带 ?import 才会把 .uts 当 JS 模块转换（否则返回原文且 MIME 为空）。
+      发行构建时 import.meta.env.DEV 恒为 false，不会有重复挂载。
+    -->
+    <script type="module">
+      if (import.meta.env.DEV) {
+        import(/* @vite-ignore */ '/main.uts?import')
+      }
+    </script>
   </body>
 </html>

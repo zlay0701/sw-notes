@@ -16,7 +16,8 @@ services:
       APP_NAME: ${APP_NAME:-sw-notes}
       APP_VERSION: ${APP_VERSION:-0.1.0-m1}
       ALLOW_REGISTER: ${ALLOW_REGISTER:-true}
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173}
+      # 默认放行本地 Web 开发端口与 Tauri 桌面壳来源（Linux/macOS: tauri://localhost，Windows: http://tauri.localhost）
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:5173,tauri://localhost,http://tauri.localhost}
       WECHAT_APPID: ${WECHAT_APPID:-}
       WECHAT_SECRET: ${WECHAT_SECRET:-}
       # 无 R2 时保持 local；生产切 r2 并填写下面 R2_* 变量
