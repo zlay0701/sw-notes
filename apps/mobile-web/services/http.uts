@@ -52,13 +52,19 @@ function rawRequest(options: RequestOptions, token: string): Promise<any> {
     if (token.length > 0) {
       header['Authorization'] = 'Bearer ' + token
     }
-    if (options.formData === undefined) {
+    // UTS 编译会把可选参数默认值写成 null，所以这里必须用 != null 同时排除 null 与 undefined，
+    // 否则 JSON 请求会被误判为 multipart，导致请求体被清空。
+    if (options.formData == null) {
       header['Content-Type'] = 'application/json'
     }
+    // 显式 stringify 保证 UTSJSONObject 在各端都能以合法 JSON 正文提交。
+    const requestData: any = options.formData != null
+      ? options.formData
+      : (options.body != null ? JSON.stringify(options.body) : undefined)
     uni.request({
       url: getCurrentApiBaseUrl() + options.path,
       method: options.method,
-      data: options.formData !== undefined ? options.formData : options.body,
+      data: requestData,
       header: header,
       success: (res) => {
         if (res.statusCode >= 200 && res.statusCode < 300) {
